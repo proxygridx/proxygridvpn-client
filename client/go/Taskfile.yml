@@ -114,6 +114,21 @@ tasks:
     cmds:
       - {task: electron, vars: {TARGET_OS: "linux", TARGET_ARCH: "{{.TARGET_ARCH}}", ZIG_TARGET: "{{.CC_ARCH}}-linux-gnu.2.27"}}
 
+  mac:
+    deps: [mac:arm64]
+
+  mac:*:
+    desc: "Build the Browser Routing gateway for the macOS desktop app (Browser Routing only)"
+    vars:
+      TARGET_ARCH: '{{index .MATCH 0 | default "arm64"}}'
+      OUTPUT_GATEWAY: '{{.OUT_DIR}}/mac-{{.TARGET_ARCH}}/pg-gateway'
+    cmds:
+      - rm -rf "{{dir .OUTPUT_GATEWAY}}" && mkdir -p "{{dir .OUTPUT_GATEWAY}}"
+      # cgo (native clang on macOS) for the libproc peer-process check.
+      - |
+        GOOS=darwin GOARCH={{.TARGET_ARCH}} CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0 \
+        go build -trimpath -ldflags="-X=main.version={{.PROXYGRIDVPN_VERSION | default "dev"}}" -o '{{.OUTPUT_GATEWAY}}' '{{.TASKFILE_DIR}}/outline/cmd/pg-gateway'
+
   android:
     desc: "Build the tun2socks.aar library for Android"
     vars:

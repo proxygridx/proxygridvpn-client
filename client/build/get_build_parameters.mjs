@@ -19,6 +19,9 @@ const VALID_PLATFORMS = [
   'windows',
   'ios',
   'macos',
+  // macOS desktop (Electron): Browser Routing only; the system VPN is not available in Electron
+  // on macOS. 'macos' is the Cordova (Mac Catalyst) app.
+  'mac',
   'android',
   'browser',
 ];
@@ -33,6 +36,8 @@ export const SUPPORTED_BUILDS = [
   {platform: 'linux', arch: 'arm64', goArch: 'arm64'},
   {platform: 'windows', arch: 'ia32', goArch: '386'},
   {platform: 'windows', arch: 'arm64', goArch: 'arm64'},
+  {platform: 'mac', arch: 'arm64', goArch: 'arm64'},
+  {platform: 'mac', arch: 'x64', goArch: 'amd64'},
 ];
 
 const BUILDS_BY_PLATFORM = Map.groupBy(SUPPORTED_BUILDS, b => b.platform);

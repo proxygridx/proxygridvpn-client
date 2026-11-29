@@ -27,6 +27,8 @@ on:
       - 'client/electron/browser_routing/**'
       - 'client/web/app/proxygrid/browser_routing.ts'
       - 'client/web/app/proxygrid/exits.ts'
+      - 'client/electron/build.action.mjs'
+      - 'client/build/get_build_parameters.mjs'
       - 'go.mod'
       - 'go.sum'
   push:
@@ -127,3 +129,41 @@ jobs:
           name: browser-routing-${{ matrix.os }}
           path: ${{ runner.temp }}/browser-routing-results.json
           if-no-files-found: ignore
+
+  # macOS desktop app (Electron, Browser Routing only; no system VPN in Electron on macOS).
+  # Built unsigned and launch-tested here; not shipped until a Developer ID Application
+  # certificate exists for notarization.
+  mac-app:
+    name: macOS app build and launch (unsigned, not shipped)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Build the macOS app (arm64, debug, unsigned)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run action client/electron/build mac -- --arch arm64
+      - name: Launch test
+        run: |
+          app=$(find output/client/electron/build -maxdepth 3 -name 'ProxyGridVPN.app' -type d | head -1)
+          echo "app: $app"
+          node client/electron/browser_routing/test/mac_app_smoke_test.mjs "$app"
+      - name: Upload (unsigned test build, not for distribution)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ProxyGridVPN-mac-arm64-unsigned-test
+          path: output/client/electron/build/*.dmg
+          if-no-files-found: ignore
+          retention-days: 7

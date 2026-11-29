@@ -29,7 +29,12 @@ const NODE_ARCH_TO_GO_ARCH: Record<string, string> = {
 
 function platformBinaryDir() {
   const goArch = NODE_ARCH_TO_GO_ARCH[os.arch()] ?? os.arch();
-  return `${IS_WINDOWS ? 'windows' : 'linux'}-${goArch}`;
+  const platform = IS_WINDOWS
+    ? 'windows'
+    : os.platform() === 'darwin'
+      ? 'mac'
+      : 'linux';
+  return `${platform}-${goArch}`;
 }
 
 /**

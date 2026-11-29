@@ -9,7 +9,13 @@ browser**, not a per-app VPN:
   WebRTC on proxied connections only.
 - True per-process VPN (WFP / NetworkExtension per-app rules) is not implemented.
 
-Desktop only (Windows; macOS in CI; Linux best effort).
+Desktop only:
+- **Windows:** Browser Routing and the system VPN, together or separately.
+- **macOS:** a separate Electron desktop app (`npm run action client/electron/build mac -- --arch
+  arm64`) with **Browser Routing only**. The system VPN isn't available in Electron on macOS (the
+  macOS system VPN is the Mac Catalyst app). It's built unsigned and launch-tested in CI, and isn't
+  shipped until a Developer ID Application certificate exists for signing and notarization.
+- **Linux:** best effort.
 
 ## How it works
 
