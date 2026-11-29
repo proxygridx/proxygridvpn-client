@@ -70,6 +70,14 @@ jobs:
       - name: Gateway unit tests (peer-process check on this OS)
         run: go test -count=1 ./client/go/outline/browserrouting/
 
+      # The ia32 Windows app ships a 386 gateway: check route-table parsing on that architecture.
+      - name: Physical-interface lookup as a 386 build (ia32 app)
+        if: runner.os == 'Windows'
+        env:
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+        run: go test -count=1 -v -run 'TestBestDefaultRoute|TestDefaultRouteInterface' ./client/go/outline/browserrouting/
+
       - name: Build pg-gateway, ss-test-server and outline-ss-server
         shell: bash
         run: |
@@ -182,6 +190,10 @@ jobs:
     env:
       COCCOC_WIN_URL: https://files2.coccoc.com/browser/x64/coccoc_standalone_en.exe
       COCCOC_MAC_URL: https://files2.coccoc.com/browser/mac/coccoc.dmg
+      # Cốc Cốc's publisher, pinned from its signed installers (2026-11-29): the Windows EV
+      # Authenticode subject (CN plus Vietnamese business registration number) and the Apple Team ID.
+      COCCOC_WIN_SIGNER: 'CN=Coc Coc Company Limited,.*SERIALNUMBER=0102963440'
+      COCCOC_MAC_TEAM_ID: 477H9TWJ76
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,7 +220,7 @@ jobs:
           Write-Host "  size: $((Get-Item $file).Length) bytes  SHA-256: $hash"
           Write-Host "  signature: $($sig.Status)  signer: $($sig.SignerCertificate.Subject)"
           Write-Host "  issuer: $($sig.SignerCertificate.Issuer)  thumbprint: $($sig.SignerCertificate.Thumbprint)"
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'C[oốÔô]c\s*C[oốÔô]c|COC\s*COC') {
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch $env:COCCOC_WIN_SIGNER) {
             throw 'The installer is not validly signed by Cốc Cốc. Not running it.'
           }
           $p = Start-Process -FilePath $file -ArgumentList '/silent', '/install' -PassThru
@@ -229,7 +241,7 @@ jobs:
           $bsig = Get-AuthenticodeSignature $exe
           Write-Host "installed: $exe  version: $((Get-Item $exe).VersionInfo.ProductVersion)"
           Write-Host "  signature: $($bsig.Status)  signer: $($bsig.SignerCertificate.Subject)"
-          if ($bsig.Status -ne 'Valid' -or $bsig.SignerCertificate.Subject -notmatch 'C[oốÔô]c\s*C[oốÔô]c|COC\s*COC') {
+          if ($bsig.Status -ne 'Valid' -or $bsig.SignerCertificate.Subject -notmatch $env:COCCOC_WIN_SIGNER) {
             throw 'The installed browser is not validly signed by Cốc Cốc.'
           }
 
@@ -246,12 +258,15 @@ jobs:
           app=$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)
           echo "  app in image: $app"
           codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority)=' || true
-          codesign --verify --deep --strict "$app"
-          if ! codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^Authority=Developer ID Application: .*([Cc][oố]c ?[Cc][oố]c|COC ?COC)'; then
+          # Deep check of every nested signature. Not --strict: Cốc Cốc's own image ships Finder
+          # metadata on one helper (app_mode_loader), which --strict reports as detritus.
+          codesign --verify --deep "$app"
+          if ! codesign -dv --verbose=2 "$app" 2>&1 | grep -qx "TeamIdentifier=$COCCOC_MAC_TEAM_ID" ||
+             ! codesign -dv --verbose=2 "$app" 2>&1 | grep -E "^Authority=Developer ID Application: .*\\($COCCOC_MAC_TEAM_ID\\)$"; then
             echo 'The app is not signed with Cốc Cốc'"'"'s Developer ID. Not installing it.'; exit 1
           fi
           spctl --assess --type execute -vv "$app" 2>&1 || echo '  (Gatekeeper assessment above is informational)'
-          sudo cp -R "$app" /Applications/
+          sudo ditto "$app" "/Applications/$(basename "$app")"
           hdiutil detach "$mnt" >/dev/null
           installed="/Applications/$(basename "$app")"
           exe="$installed/Contents/MacOS/$(defaults read "$installed/Contents/Info.plist" CFBundleExecutable)"

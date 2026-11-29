@@ -532,7 +532,8 @@ func TestUpstreamIsLockedToTheAssignedExit(t *testing.T) {
 	require.ErrorIs(t, err, ErrEndpointChanged)
 	_, err = ld.DialStream(ctx, "localhost:"+strconv.Itoa(echoPort))
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, accepts.Load(), int64(1))
+	// The echo server counts accepts on its own goroutine.
+	require.Eventually(t, func() bool { return accepts.Load() >= 1 }, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestUpstreamIsPinnedToItsFirstServer(t *testing.T) {
