@@ -68,17 +68,29 @@ describe('openBrowserLink', () => {
     expect(openExternal).not.toHaveBeenCalled();
   });
 
-  it('allows Browser Routing launch links for a region only', () => {
-    expect(browserLaunchUrl('ap-northeast-1')).toEqual(
-      'proxygrid-browser://launch?region=ap-northeast-1'
+  it('allows Browser Routing launch links with region, location and exit only', () => {
+    expect(browserLaunchUrl({region: 'ap-northeast-2'})).toEqual(
+      'proxygrid-browser://launch?v=1&region=ap-northeast-2'
     );
-    expect(isAllowedBrowserLink(browserLaunchUrl('us-east-1'))).toBeTrue();
+    const full = browserLaunchUrl({
+      region: 'ap-northeast-2',
+      location: 'ap-northeast-2',
+      exit: 'sel4',
+    });
+    expect(full).toEqual(
+      'proxygrid-browser://launch?v=1&region=ap-northeast-2&location=ap-northeast-2&exit=sel4'
+    );
+    expect(isAllowedBrowserLink(full)).toBeTrue();
+    expect(
+      isAllowedBrowserLink(browserLaunchUrl({region: 'us-east-1'}))
+    ).toBeTrue();
     for (const url of [
-      'proxygrid-browser://launch',
-      'proxygrid-browser://launch?region=',
-      'proxygrid-browser://launch?region=US-EAST-1',
-      'proxygrid-browser://launch?region=us-east-1&key=x',
-      'proxygrid-browser://launch?region=../x',
+      'proxygrid-browser://launch?region=us-east-1',
+      'proxygrid-browser://launch?v=1&region=',
+      'proxygrid-browser://launch?v=1&region=US-EAST-1',
+      'proxygrid-browser://launch?v=1&region=us-east-1&key=x',
+      'proxygrid-browser://launch?v=1&region=us-east-1&exit=a b',
+      'proxygrid-browser://launch?v=1&region=../x',
     ]) {
       expect(isAllowedBrowserLink(url)).withContext(url).toBeFalse();
     }

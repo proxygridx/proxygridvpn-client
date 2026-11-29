@@ -32,7 +32,7 @@ import {
 } from './browsers';
 import {GatewayClient, GatewayStatus} from './gateway_client';
 
-export type SessionStatus = GatewayStatus | 'exit_check_failed';
+export type SessionStatus = GatewayStatus | 'exit_mismatch';
 
 /** What the UI shows for one session. No access keys. */
 export interface SessionInfo {
@@ -41,8 +41,12 @@ export interface SessionInfo {
   browserName: string;
   region: string;
   regionLabel: string;
-  /** The exit the user picked, or null for "Auto" (the server assigns one). */
+  /** The exit the key is bound to (or the one picked), or null when unknown (Auto, legacy). */
   exitId: string | null;
+  exitLabel: string | null;
+  /** The exit IPv4 the server reported for the key; the measured exitIp must match it. */
+  expectedExitIp: string | null;
+  mode: 'pinned' | 'auto' | 'legacy';
   status: SessionStatus;
   /** The measured public exit IP, once known. */
   exitIp: string | null;
@@ -56,6 +60,9 @@ export interface LaunchRequest {
   region: string;
   regionLabel: string;
   exitId: string | null;
+  exitLabel?: string | null;
+  expectedExitIp?: string | null;
+  mode?: 'pinned' | 'auto' | 'legacy';
   /** The session's access key (ss://, ssconf:// or provider config). Kept in memory only. */
   accessKey: string;
   startUrl?: string;
@@ -81,7 +88,7 @@ interface Session {
   info: SessionInfo;
   proc: ChildProcess | null;
   profileDir: string;
-  exitTimer: NodeJS.Timeout | null;
+  exitTimer: ReturnType<typeof setTimeout> | null;
 }
 
 /** Events: 'change' (SessionInfo[]). */
@@ -132,6 +139,9 @@ export class BrowserRoutingSessions extends EventEmitter {
       region: req.region,
       regionLabel: req.regionLabel,
       exitId: req.exitId,
+      exitLabel: req.exitLabel ?? null,
+      expectedExitIp: req.expectedExitIp ?? null,
+      mode: req.mode ?? 'legacy',
       status: 'starting',
       exitIp: null,
       bytesUp: 0,
@@ -142,13 +152,24 @@ export class BrowserRoutingSessions extends EventEmitter {
     this.sessions.set(id, session);
     this.changed();
 
+    // Measure first, so the browser only starts on a route that is known to work and leaves
+    // from the exit the server bound the key to.
     try {
-      // Measure first, so the browser starts on a route that is known to work.
       info.exitIp = await gw.exitIp(id, this.opts.exitIpUrl);
-      info.status = 'connected';
-    } catch {
-      info.status = 'upstream_down';
+    } catch (e) {
+      await this.stop(id);
+      throw new Error(
+        `The VPN exit could not be reached, so the browser was not started. (${errorText(e)})`
+      );
     }
+    if (info.expectedExitIp && info.exitIp !== info.expectedExitIp) {
+      const got = info.exitIp;
+      await this.stop(id);
+      throw new Error(
+        `Exit IP mismatch: the server assigned ${info.expectedExitIp}, but traffic left from ${got}. The browser was not started.`
+      );
+    }
+    info.status = 'connected';
     this.changed();
 
     try {
@@ -186,10 +207,9 @@ export class BrowserRoutingSessions extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return;
     s.proc = null;
-    s.exitTimer = setTimeout(
-      () => void this.stop(id),
-      this.opts.exitGraceMs ?? 5000
-    );
+    s.exitTimer = setTimeout(() => {
+      void this.stop(id);
+    }, this.opts.exitGraceMs ?? 5000);
   }
 
   /** Re-measures a session's exit IP. */
@@ -198,7 +218,10 @@ export class BrowserRoutingSessions extends EventEmitter {
     if (!s) throw new Error('No such session.');
     try {
       s.info.exitIp = await this.opts.gateway.exitIp(id, this.opts.exitIpUrl);
-      s.info.status = 'connected';
+      s.info.status =
+        s.info.expectedExitIp && s.info.exitIp !== s.info.expectedExitIp
+          ? 'exit_mismatch'
+          : 'connected';
     } catch {
       s.info.status = 'upstream_down';
     }
@@ -215,7 +238,10 @@ export class BrowserRoutingSessions extends EventEmitter {
       if (!s) continue;
       s.info.bytesUp = st.bytesUp;
       s.info.bytesDown = st.bytesDown;
-      s.info.status = st.status;
+      // A measured mismatch stays visible until the next successful check.
+      if (s.info.status !== 'exit_mismatch' || st.status !== 'connected') {
+        s.info.status = st.status;
+      }
     }
     return this.list();
   }
@@ -249,4 +275,8 @@ export class BrowserRoutingSessions extends EventEmitter {
   async stopAll(): Promise<void> {
     await Promise.all([...this.sessions.keys()].map(id => this.stop(id)));
   }
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

@@ -61,8 +61,62 @@ export interface VpnStatus {
   queued_plan: {plan: string; period_start: string; period_end: string} | null;
 }
 
+/** The exit a key is bound to (exit pools API v1). */
+export interface KeyExit {
+  exit_id: string;
+  label?: string;
+  ipv4?: string;
+  location?: string;
+  country?: string;
+  status?: string;
+  draining?: boolean;
+}
+
+export interface KeySelection {
+  mode: 'pinned' | 'auto' | string;
+  country?: string;
+  location?: string;
+  exit_id?: string;
+}
+
+/** A key selector for POST /vpn/keys (exit pools API v1). */
+export type KeySelector =
+  | {exit_id: string}
+  | {location: string}
+  | {country: string};
+
+/** GET /vpn/locations (exit pools API v1). */
+export interface LocationsResponse {
+  countries: Array<{
+    country: string;
+    label?: string;
+    status?: string;
+    locations: Array<{
+      location: string;
+      label?: string;
+      status?: string;
+      exits: Array<{
+        exit_id: string;
+        label?: string;
+        ipv4?: string;
+        status?: string;
+        load?: string | null;
+      }>;
+    }>;
+  }>;
+}
+
 export interface VpnKeyAccess {
-  key: VpnKeySummary;
+  key: VpnKeySummary & {selection?: KeySelection; exit?: KeyExit};
+  /** True when an existing key was returned (reuse). */
+  reused?: boolean;
+  /** The most recent move of an auto key to another exit. */
+  migrated_from?: {
+    exit_id?: string;
+    to_exit_id?: string;
+    at?: string;
+    reason?: 'exit_unavailable' | 'draining' | string;
+  };
   /** Dynamic key, ssconf://api.proxygrid.net/vpn/c/<token>#name. Preferred: survives failover. */
   ssconf_url: string;
   /** Static key for the current node, when the node has an address. */
@@ -73,21 +127,6 @@ export interface VpnKeyAccess {
 export interface ActiveRegion {
   region: string;
   label: string;
-  /**
-   * The region's selectable exit IPs, when the backend lists them (multi-exit servers). Absent
-   * today: each region then has exactly one exit, its server's address.
-   */
-  exits?: ApiExit[];
-}
-
-/** One exit IP in a region, as GET /vpn/plans lists it. Field names are tolerant on purpose. */
-export interface ApiExit {
-  id: string;
-  public_ip?: string;
-  ip?: string;
-  label?: string;
-  status?: string;
-  healthy?: boolean;
 }
 
 export interface VpnPlan {
@@ -174,7 +213,11 @@ export class ProxyGridApi {
       // Non-JSON body; handled below.
     }
     if (!response.ok) {
-      const obj = (json ?? {}) as {error?: unknown; message?: unknown};
+      const obj = (json ?? {}) as {
+        error?: unknown;
+        message?: unknown;
+        code?: unknown;
+      };
       const nested = (obj.error ?? {}) as {message?: unknown; code?: unknown};
       const msg =
         typeof obj.error === 'string'
@@ -184,7 +227,12 @@ export class ProxyGridApi {
             : typeof obj.message === 'string'
               ? obj.message
               : `Request failed (${response.status}).`;
-      const code = typeof nested.code === 'string' ? nested.code : undefined;
+      const code =
+        typeof obj.code === 'string'
+          ? obj.code
+          : typeof nested.code === 'string'
+            ? nested.code
+            : undefined;
       throw new ProxyGridApiError(response.status, msg, code);
     }
     return json as T;
@@ -194,14 +242,32 @@ export class ProxyGridApi {
     return this.request('GET', '/vpn/status');
   }
 
+  /** Legacy key for a region (auto in that location; rotates the previous legacy key). */
+  createKey(region: string): Promise<VpnKeyAccess> {
+    return this.request('POST', '/vpn/keys', {body: {region}});
+  }
+
   /**
-   * Creates (or, server side, reuses) the user's key for a region. With exitId, the key is bound
-   * to that exit on the server; without it, the server assigns one.
+   * Returns the user's key for an exit-pool selector, reusing the existing one (no daily-limit
+   * cost). rotate (an explicit user action only) revokes it and creates a new one.
    */
-  createKey(region: string, exitId?: string): Promise<VpnKeyAccess> {
-    const body: Record<string, string> = {region};
-    if (exitId) body.exit_id = exitId;
-    return this.request('POST', '/vpn/keys', {body});
+  createSelectorKey(
+    selector: KeySelector,
+    rotate = false
+  ): Promise<VpnKeyAccess> {
+    return this.request('POST', '/vpn/keys', {
+      body: rotate ? {...selector, rotate: true} : {...selector},
+    });
+  }
+
+  /** Countries, locations and exits; null when the backend does not have it yet (404). */
+  async locations(): Promise<LocationsResponse | null> {
+    try {
+      return await this.request<LocationsResponse>('GET', '/vpn/locations');
+    } catch (e) {
+      if (e instanceof ProxyGridApiError && e.status === 404) return null;
+      throw e;
+    }
   }
 
   keyAccess(keyId: string): Promise<VpnKeyAccess> {

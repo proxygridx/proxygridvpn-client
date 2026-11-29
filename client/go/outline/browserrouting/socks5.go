@@ -129,15 +129,21 @@ func readSocksRequest(rw io.ReadWriter) (string, error) {
 	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
 
-// checkTarget refuses targets that must never go through a browser route: the local machine and
+// checkTarget refuses targets that must never go through a browser route: the local machine,
 // private, link-local or otherwise non-routable addresses (the user's LAN, and the VPN server's
-// own network). Domain names are passed on for remote resolution, except local-only names.
+// own network), and IPv6 literals. Domain names are passed on for remote resolution, except
+// local-only names.
 func checkTarget(host string, port int) error {
 	if port == 0 {
 		return &socksError{replyNotAllowed, "port 0 is not allowed"}
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
+		// IPv6 is not carried in managed sessions until it is proven to go through the tunnel
+		// end to end; refusing literals keeps a browser from trying it.
+		if addr.Is6() {
+			return &socksError{replyAddressNotSupported, "IPv6 is not routed"}
+		}
 		if !addr.IsGlobalUnicast() || addr.IsPrivate() || isSharedOrReserved(addr) {
 			return &socksError{replyNotAllowed, "local and private addresses are not routed"}
 		}

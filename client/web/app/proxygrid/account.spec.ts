@@ -187,55 +187,91 @@ describe('ProxyGridSession', () => {
 });
 
 describe('ProxyGridAccount', () => {
-  describe('routingAccessKey', () => {
-    it('reuses the region key the system VPN already has', async () => {
+  describe('routingKey', () => {
+    const SEL1 = {
+      kind: 'selector' as const,
+      selector: {exit_id: 'sel1'},
+      location: 'ap-northeast-1',
+      label: 'Tokyo · 1',
+    };
+    const LEGACY = {
+      kind: 'legacy-region' as const,
+      region: 'ap-northeast-1',
+      location: 'ap-northeast-1',
+      label: 'Tokyo',
+    };
+
+    it('reuses the region key the system VPN already has (legacy)', async () => {
       const {session, account, api, servers} = setup();
       await session.signIn('a@b.c', 'pw');
       await account.refresh();
       await account.ensureRegionServer();
       api.createKey.calls.reset();
-      const key = await account.routingAccessKey('ap-northeast-1', null);
-      expect(key).toEqual(servers.servers[0].key);
+      const key = await account.routingKey(LEGACY);
+      expect(key.accessKey).toEqual(servers.servers[0].key);
+      expect(key.mode).toEqual('legacy');
       expect(api.createKey).not.toHaveBeenCalled();
     });
 
-    it('fetches the listed key instead of creating one', async () => {
-      const {session, account, api, servers} = setup();
-      api.status.and.resolveTo(
-        status({
-          regions: [
-            {
-              region: 'ap-northeast-1',
-              label: 'Tokyo',
-              node_id: 'n1',
-              node_status: 'active',
-              key: {key_id: 'k9', region: 'ap-northeast-1', status: 'active'},
-            },
-          ],
-        })
-      );
-      api.keyAccess.and.resolveTo({
-        key: {key_id: 'k9', region: 'ap-northeast-1', status: 'active'},
-        ssconf_url: 'ssconf://api.proxygrid.net/vpn/c/listed',
-      });
-      await session.signIn('a@b.c', 'pw');
-      await account.refresh();
-      const key = await account.routingAccessKey('ap-northeast-1', null);
-      expect(key).toEqual('ssconf://api.proxygrid.net/vpn/c/listed');
-      expect(api.keyAccess).toHaveBeenCalledOnceWith('k9');
-      expect(api.createKey).not.toHaveBeenCalled();
-      expect(servers.servers.length).toEqual(0);
-    });
-
-    it('asks for the exit-bound key when an exit is chosen', async () => {
+    it('asks for a reused selector key and returns its exit', async () => {
       const {session, account, api} = setup();
+      api.createSelectorKey = jasmine
+        .createSpy('createSelectorKey')
+        .and.resolveTo({
+          key: {
+            key_id: 'k2',
+            region: 'ap-northeast-1',
+            status: 'active',
+            selection: {mode: 'pinned', exit_id: 'sel1'},
+            exit: {exit_id: 'sel1', label: 'Tokyo 1', ipv4: '57.182.95.104'},
+          },
+          ssconf_url: 'ssconf://api.proxygrid.net/vpn/c/pinned',
+          reused: true,
+        });
       await session.signIn('a@b.c', 'pw');
       await account.refresh();
-      await account.routingAccessKey('ap-northeast-1', 'tyo1-b');
-      expect(api.createKey).toHaveBeenCalledOnceWith(
-        'ap-northeast-1',
-        'tyo1-b'
+      const key = await account.routingKey(SEL1);
+      expect(api.createSelectorKey).toHaveBeenCalledOnceWith(
+        {exit_id: 'sel1'},
+        false
       );
+      expect(key).toEqual({
+        accessKey: 'ssconf://api.proxygrid.net/vpn/c/pinned',
+        mode: 'pinned',
+        exit: {
+          exitId: 'sel1',
+          label: 'Tokyo 1',
+          ipv4: '57.182.95.104',
+          draining: false,
+        },
+        migratedFrom: null,
+      });
+    });
+
+    it('reports an auto-key move once', async () => {
+      const {session, account, api} = setup();
+      api.createSelectorKey = jasmine
+        .createSpy('createSelectorKey')
+        .and.resolveTo({
+          key: {
+            key_id: 'k3',
+            region: 'ap-northeast-1',
+            status: 'active',
+            selection: {mode: 'auto'},
+          },
+          ssconf_url: 'ssconf://x',
+          migrated_from: {
+            exit_id: 'tyo2',
+            to_exit_id: 'tyo3',
+            at: '2026-11-29T10:00:00Z',
+            reason: 'exit_unavailable',
+          },
+        });
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      const auto = {...SEL1, selector: {location: 'ap-northeast-1'}};
+      expect((await account.routingKey(auto)).migratedFrom).toEqual('tyo2');
+      expect((await account.routingKey(auto)).migratedFrom).toBeNull();
     });
 
     it('refuses when the data allowance is used up', async () => {
@@ -243,9 +279,7 @@ describe('ProxyGridAccount', () => {
       api.status.and.resolveTo(status({over_quota: true, remaining_bytes: 0}));
       await session.signIn('a@b.c', 'pw');
       await account.refresh();
-      await expectAsync(
-        account.routingAccessKey('ap-northeast-1', null)
-      ).toBeRejected();
+      await expectAsync(account.routingKey(LEGACY)).toBeRejected();
       expect(api.createKey).not.toHaveBeenCalled();
     });
   });

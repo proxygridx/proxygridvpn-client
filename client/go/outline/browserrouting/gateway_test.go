@@ -276,6 +276,21 @@ func TestGatewayRefusesLocalAndPrivateTargets(t *testing.T) {
 		require.Equal(t, byte(replyNotAllowed), code, host)
 		c.Close()
 	}
+	// IPv6 literals (here a public address) are refused too.
+	c, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(g.Port())))
+	require.NoError(t, err)
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = c.Write([]byte{5, 1, 0})
+	var m [2]byte
+	_, err = io.ReadFull(c, m[:])
+	require.NoError(t, err)
+	v6 := netip.MustParseAddr("2001:4860:4860::8888").As16()
+	_, _ = c.Write(append(append([]byte{5, 1, 0, 4}, v6[:]...), 0, 80))
+	var rep [10]byte
+	_, err = io.ReadFull(c, rep[:])
+	require.NoError(t, err)
+	require.Equal(t, byte(replyAddressNotSupported), rep[1])
+	c.Close()
 	require.Equal(t, int64(0), ss.conns.Load())
 }
 

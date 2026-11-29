@@ -67,6 +67,7 @@ export type RoutingSessionStatus =
   | 'starting'
   | 'connected'
   | 'upstream_down'
+  | 'exit_mismatch'
   | 'stopped';
 
 export interface RoutingSession {
@@ -76,6 +77,10 @@ export interface RoutingSession {
   region: string;
   regionLabel: string;
   exitId: string | null;
+  exitLabel: string | null;
+  /** The exit IPv4 the server reported for the key; the measured exitIp must match it. */
+  expectedExitIp: string | null;
+  mode: 'pinned' | 'auto' | 'legacy';
   status: RoutingSessionStatus;
   exitIp: string | null;
   bytesUp: number;
@@ -90,6 +95,9 @@ export interface BrowserRoutingBackend {
     region: string;
     regionLabel: string;
     exitId: string | null;
+    exitLabel: string | null;
+    expectedExitIp: string | null;
+    mode: 'pinned' | 'auto' | 'legacy';
     accessKey: string;
   }): Promise<RoutingSession>;
   list(): Promise<RoutingSession[]>;

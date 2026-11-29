@@ -15,7 +15,7 @@
 /**
  * Opening ProxyGrid Browser from the desktop app ("Open ProxyGrid Browser", the sign-in
  * handoff and Browser Routing). Only proxygrid-browser://open, well-formed
- * proxygrid-browser://handoff links and proxygrid-browser://launch?region= links are ever
+ * proxygrid-browser://handoff links and proxygrid-browser://launch links are ever
  * opened; if no app handles the scheme, the caller shows the download link instead.
  */
 
@@ -28,11 +28,23 @@ export {BROWSER_DOWNLOAD_URL};
 const HANDOFF_LINK =
   /^proxygrid-browser:\/\/handoff\?v=1&code=[A-Za-z0-9_-]{43}&sub=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&state=[A-Za-z0-9_-]{22,64}$/;
 
-const LAUNCH_LINK = /^proxygrid-browser:\/\/launch\?region=[a-z0-9-]{2,32}$/;
+const LAUNCH_LINK =
+  /^proxygrid-browser:\/\/launch\?v=1&region=[a-z0-9-]{2,32}(&location=[a-z0-9-]{2,32})?(&exit=[A-Za-z0-9_-]{1,64})?$/;
 
-/** The link that asks ProxyGrid Browser to open a profile on its own route in a region. */
-export function browserLaunchUrl(region: string): string {
-  return `proxygrid-browser://launch?region=${encodeURIComponent(region)}`;
+/**
+ * The link that asks ProxyGrid Browser to open a profile on its own VPN route:
+ * proxygrid-browser://launch?v=1&region=<region>[&location=<location>][&exit=<exit_id>].
+ * An absent location or exit means Auto. Never carries keys or tokens.
+ */
+export function browserLaunchUrl(p: {
+  region: string;
+  location?: string | null;
+  exit?: string | null;
+}): string {
+  let url = `proxygrid-browser://launch?v=1&region=${encodeURIComponent(p.region)}`;
+  if (p.location) url += `&location=${encodeURIComponent(p.location)}`;
+  if (p.exit) url += `&exit=${encodeURIComponent(p.exit)}`;
+  return url;
 }
 
 /** True only for the kinds of links this app may open in ProxyGrid Browser. */

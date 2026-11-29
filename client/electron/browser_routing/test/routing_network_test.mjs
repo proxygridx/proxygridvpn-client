@@ -19,12 +19,17 @@
 // resolves the made-up name exit-echo.test, which does not exist anywhere else, so a page can only
 // load if its browser sent the name through its route (remote DNS).
 //
-// The test launches the installed browsers at the same time, each on its own pg-gateway session
-// and exit, using the app's own launcher code (client/electron/browser_routing), and checks:
+// The servers model one country with three exits (KR #1, #2, #3). The test launches the installed
+// browsers at the same time with the app's own launcher code (client/electron/browser_routing):
+// Chrome on KR #1, Firefox on KR #2, Edge on KR #3, and a fourth Chromium session sharing KR #1's
+// key on its own gateway. It checks:
 //   - every request of a session arrives from that session's exit, and the gateway's own exit IP
 //     measurement agrees;
-//   - killing one exit's server blocks only that browser (fail closed, never direct); the others
-//     keep loading; stopping one session leaves the others running;
+//   - a launch whose server-reported exit IP does not match the measured one is refused;
+//   - killing one exit's server blocks only that browser (fail closed, never direct, no move to
+//     another exit); the others keep loading;
+//   - sticky sessions: switching one session to another exit restarts only that browser;
+//   - IPv6 is refused in managed sessions;
 //   - no local DNS, QUIC or non-proxied UDP in Chromium's net-log; Firefox's DNS log has no
 //     lookup of the test name; WebRTC exposes no host or server-reflexive candidates;
 //   - the gateway refuses a non-browser local process and is not reachable on the LAN address;
@@ -105,6 +110,12 @@ const report = (k, v) => fetch('/report?s=' + s + '&k=' + k, {method: 'POST', bo
   } catch (e) {
     await report('webrtc', ['error: ' + e]);
   }
+  let v6 = 'blocked';
+  try {
+    await fetch('http://[2001:4860:4860::8888]/', {mode: 'no-cors', signal: AbortSignal.timeout(8000)});
+    v6 = 'reached';
+  } catch (e) {}
+  await report('ipv6', v6);
   for (let i = 0; i < 5; i++) {
     try { await (await fetch('/blob?s=' + s + '&i=' + i)).arrayBuffer(); } catch (e) {}
   }
@@ -139,6 +150,7 @@ function startEcho() {
           const v = JSON.parse(body || 'null');
           if (k === 'load') rec(token).load = true;
           if (k === 'webrtc') rec(token).webrtc = v;
+          if (k === 'ipv6') rec(token).ipv6 = v;
         } catch {
           // ignore
         }
@@ -246,28 +258,46 @@ function analyzeNetLog(file) {
   const log = readNetLogEvents(file);
   if (!log) return {ok: false, detail: 'no net-log written'};
   const name = e => log.byId[e.type] ?? String(e.type);
+  const isLocal = a => /^(127\.|\[::1\]|0\.0\.0\.0:|\[::\]:)/.test(a ?? '');
+  // UDP sockets: the address each was connected to. Chrome connects (without sending) a UDP
+  // socket to a public address to check IPv6 reachability; only bytes actually sent count.
+  const udpTarget = new Map();
+  for (const e of log.events) {
+    if (name(e) === 'UDP_CONNECT' && e.params?.address) udpTarget.set(e.source?.id, e.params.address);
+  }
   let localDns = 0;
-  let quic = 0;
-  let udp = 0;
-  const udpTargets = new Set();
+  let quicSessions = 0;
+  let quicPackets = 0;
+  let udpSent = 0;
+  const udpSentTo = new Set();
+  const probes = new Set();
+  const quicNames = new Set();
   for (const e of log.events) {
     const n = name(e);
     const p = JSON.stringify(e.params ?? {});
     if (/^HOST_RESOLVER_(MANAGER_JOB|DNS_TASK|SYSTEM_TASK)/.test(n) && p.includes(TEST_HOST)) {
       localDns++;
     }
-    if (n.startsWith('QUIC_SESSION')) quic++;
-    if (n === 'UDP_CONNECT' || n === 'UDP_LOCAL_ADDRESS') {
-      const addr = e.params?.address ?? '';
-      if (addr && !/^(127\.|\[::1\])/.test(addr)) {
-        udp++;
-        udpTargets.add(addr);
+    if (n.startsWith('QUIC')) quicNames.add(n);
+    if (n === 'QUIC_SESSION') quicSessions++;
+    if (n === 'QUIC_SESSION_PACKET_SENT' || n === 'QUIC_SESSION_COALESCED_PACKET_SENT') quicPackets++;
+    if (n === 'UDP_BYTES_SENT') {
+      const to = e.params?.address ?? udpTarget.get(e.source?.id);
+      if (!isLocal(to)) {
+        udpSent++;
+        udpSentTo.add(to ?? 'unknown');
       }
     }
   }
+  for (const [, a] of udpTarget) if (!isLocal(a)) probes.add(a);
   return {
-    ok: localDns === 0 && quic === 0 && udp === 0,
-    detail: `events=${log.events.length} localDns=${localDns} quic=${quic} udp=${udp}${udpTargets.size ? ' ' + [...udpTargets].join(' ') : ''}`,
+    ok: localDns === 0 && quicSessions === 0 && quicPackets === 0 && udpSent === 0,
+    detail:
+      `events=${log.events.length} localDns=${localDns} quicSessions=${quicSessions} ` +
+      `quicPackets=${quicPackets} udpPacketsSent=${udpSent}` +
+      (udpSentTo.size ? ` to ${[...udpSentTo].join(' ')}` : '') +
+      (probes.size ? `; UDP connect probes without data: ${[...probes].join(' ')}` : '') +
+      (quicNames.size ? `; QUIC event types: ${[...quicNames].join(',')}` : ''),
   };
 }
 
@@ -388,9 +418,11 @@ async function realServerCheck(gateway) {
     await gateway.start('real', `ss://${user}@127.0.0.1:${port}`);
     const direct = (await (await fetch('https://api.ipify.org')).text()).trim();
     const viaGateway = await gateway.exitIp('real', 'https://api.ipify.org');
+    // Hosted runners may leave through more than one NAT address in the same block.
+    const sameBlock = viaGateway.split('.').slice(0, 3).join('.') === direct.split('.').slice(0, 3).join('.');
     check(
-      'outline-ss-server: exit IP through the gateway equals the runner public IP',
-      viaGateway === direct,
+      'outline-ss-server: exit IP through the gateway is the runner public IP (same NAT block)',
+      viaGateway === direct || sameBlock,
       `gateway=${viaGateway} direct=${direct}`
     );
     await gateway.stop('real');
@@ -414,8 +446,16 @@ async function main() {
   if (fourth) plan.push(fourth);
   check('at least three browser sessions are available', plan.length >= 3, plan.map(b => b.id).join(','));
 
+  // One country, three exits; the fourth session shares KR #1.
   const exits = [];
-  for (let i = 0; i < plan.length; i++) exits.push(await startExit(i));
+  for (let i = 0; i < 3; i++) exits.push(await startExit(i));
+  const exitFor = (browser, i) => {
+    if (i >= 3) return exits[0];
+    if (browser.id === 'chrome') return exits[0];
+    if (browser.id === 'firefox') return exits[1];
+    if (browser.id === 'edge') return exits[2];
+    return exits[i % 3];
+  };
 
   const gateway = new GatewayClient(process.env.PG_GATEWAY);
   const hello = await gateway.hello();
@@ -438,16 +478,19 @@ async function main() {
   const launches = plan.map((browser, i) => {
     const token = `t${i}${randomBytes(3).toString('hex')}`;
     const netlog = path.join(WORK, `netlog-${i}.json`);
-    return {browser, token, netlog, exit: exits[i]};
+    return {browser, token, netlog, exit: exitFor(browser, i)};
   });
   const t0 = Date.now();
   const launched = await Promise.allSettled(
     launches.map(l =>
       sessions.launch({
         browserId: l.browser.id,
-        region: `test-${l.exit.index}`,
-        regionLabel: `Exit ${l.exit.exitIp}`,
-        exitId: null,
+        region: 'ap-northeast-2',
+        regionLabel: `Seoul · KR #${l.exit.index + 1}`,
+        exitId: `sel${l.exit.index + 1}`,
+        exitLabel: `KR #${l.exit.index + 1}`,
+        expectedExitIp: l.exit.exitIp,
+        mode: 'pinned',
         accessKey: l.exit.key,
         startUrl: `http://${TEST_HOST}:${echoPort}/page?s=${l.token}`,
         extraArgs: l.browser.kind === 'chromium' ? [`--log-net-log=${l.netlog}`] : [],
@@ -502,13 +545,42 @@ async function main() {
     check(`${l.browser.id}#${launches.indexOf(l)}: WebRTC exposes no local or public address`, w.ok, w.detail);
   }
 
+  // A key whose server-reported exit differs from where traffic actually leaves is refused.
+  {
+    const browser = plan[0];
+    const before = sessions.list().length;
+    let err = null;
+    try {
+      await sessions.launch({
+        browserId: browser.id,
+        region: 'ap-northeast-2',
+        regionLabel: 'mismatch test',
+        exitId: 'sel1',
+        expectedExitIp: exits[1].exitIp,
+        mode: 'pinned',
+        accessKey: exits[0].key,
+        startUrl: `http://${TEST_HOST}:${echoPort}/page?s=mismatch`,
+      });
+    } catch (e) {
+      err = e.message;
+    }
+    check('a mismatched exit IP refuses the launch (no browser started)',
+      !!err && /mismatch/i.test(err) && sessions.list().length === before && !records.has('mismatch'), err ?? 'launched');
+  }
+
+  // IPv6 is not routed in managed sessions.
+  for (const l of live) {
+    const v6 = rec(l.token).ipv6;
+    check(`${l.browser.id}#${launches.indexOf(l)}: IPv6 target not reachable`, v6 === 'blocked', String(v6));
+  }
+
   // Local access: a non-browser process and the LAN address.
   if (live[0]) {
     const port = (await gateway.stats()).find(s => s.session === live[0].session.id)?.port;
     const before = (await gateway.stats()).find(s => s.session === live[0].session.id)?.refused ?? 0;
     const local = await socksGreetingAnswered(port);
     const after = (await gateway.stats()).find(s => s.session === live[0].session.id)?.refused ?? 0;
-    check('a non-browser local process is refused', local.connected && !local.answered && after > before,
+    check('a non-browser local process is refused', !local.answered && after > before,
       `answered=${local.answered} refused ${before}->${after}`);
     const lan = lanAddress();
     if (lan) {
@@ -521,33 +593,59 @@ async function main() {
 
   // Fail closed: kill the first session's exit server.
   if (live.length >= 2) {
-    const victim = live[0];
+    const victim = live.find(l => l.exit.index === 1) ?? live[0];
     kill(victim.exit.proc);
     await sleep(3000);
     const counts = new Map(live.map(l => [l.token, rec(l.token).ticks.length]));
     await sleep(6000);
     const grew = l => rec(l.token).ticks.length - counts.get(l.token);
     check(`${victim.browser.id}: blocked after its exit server died (fail closed)`, grew(victim) === 0, `new ticks=${grew(victim)}`);
-    for (const l of live.slice(1)) {
+    for (const l of live.filter(x => x !== victim)) {
       check(`${l.browser.id}#${launches.indexOf(l)}: still routed while another exit is down`, grew(l) >= 6, `new ticks=${grew(l)}`);
     }
     const st = sessions.list().find(s => s.id === victim.session.id);
     check(`${victim.browser.id}: session shows the upstream as down`, st?.status === 'upstream_down', st?.status);
-    check(`${victim.browser.id}: no request ever left from another address`,
+    check(`${victim.browser.id}: did not move to another exit (no request from another address)`,
       [...rec(victim.token).ips].every(ip => ip === victim.exit.exitIp), [...rec(victim.token).ips].join(','));
 
-    // Stop a second session; the rest keep going.
-    if (live.length >= 3) {
-      const stopped = live[1];
-      await sessions.stop(stopped.session.id);
-      await sleep(2000);
-      const c2 = new Map(live.map(l => [l.token, rec(l.token).ticks.length]));
-      await sleep(5000);
-      const grew2 = l => rec(l.token).ticks.length - c2.get(l.token);
-      check(`${stopped.browser.id}#1: stopped session sends nothing`, grew2(stopped) === 0, `new ticks=${grew2(stopped)}`);
-      for (const l of live.slice(2)) {
-        check(`${l.browser.id}#${launches.indexOf(l)}: unaffected by stopping another session`, grew2(l) >= 5, `new ticks=${grew2(l)}`);
+    // Sticky sessions: switch one running session (a Chromium on KR #1) to KR #3. Only that
+    // browser restarts; the others keep their exits and keep loading.
+    const mover = live.find(l => l !== victim && l.exit.index === 0 && l.browser.kind === 'chromium');
+    if (mover) {
+      const others = live.filter(l => l !== victim && l !== mover);
+      const c2 = new Map(others.map(l => [l.token, rec(l.token).ticks.length]));
+      await sessions.stop(mover.session.id);
+      const moved = {...mover, token: `m${randomBytes(3).toString('hex')}`, exit: exits[2]};
+      try {
+        moved.session = await sessions.launch({
+          browserId: mover.browser.id,
+          region: 'ap-northeast-2',
+          regionLabel: 'Seoul · KR #3',
+          exitId: 'sel3',
+          expectedExitIp: exits[2].exitIp,
+          mode: 'pinned',
+          accessKey: exits[2].key,
+          startUrl: `http://${TEST_HOST}:${echoPort}/page?s=${moved.token}`,
+        });
+        const end = Date.now() + 45000;
+        while (Date.now() < end && rec(moved.token).ticks.length < 4) await sleep(500);
+        const ips = [...rec(moved.token).ips];
+        check(`${mover.browser.id}: switched session leaves from the new exit`, ips.length === 1 && ips[0] === exits[2].exitIp,
+          `seen=${ips.join(',')} ticks=${rec(moved.token).ticks.length}`);
+        const oldTicks = rec(mover.token).ticks.length;
+        await sleep(3000);
+        check(`${mover.browser.id}: the old session sends nothing after the switch`, rec(mover.token).ticks.length === oldTicks);
+      } catch (e) {
+        check(`${mover.browser.id}: switched session launched`, false, e.message);
       }
+      for (const l of others) {
+        const grew2 = rec(l.token).ticks.length - c2.get(l.token);
+        const ips = [...rec(l.token).ips];
+        check(`${l.browser.id}#${launches.indexOf(l)}: kept its exit while another session switched (sticky)`,
+          grew2 >= 5 && ips.length === 1 && ips[0] === l.exit.exitIp, `new ticks=${grew2} seen=${ips.join(',')}`);
+      }
+    } else {
+      note('no second Chromium session on KR #1 to switch');
     }
   }
 

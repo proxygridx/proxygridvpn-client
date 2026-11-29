@@ -42,6 +42,7 @@ function manager(): BrowserRoutingSessions {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const REGION = /^[a-z0-9-]{2,32}$/;
+const IPV4 = /^(\d{1,3}\.){3}\d{1,3}$/;
 
 function str(v: unknown, max: number): string | null {
   return typeof v === 'string' && v.length > 0 && v.length <= max ? v : null;
@@ -66,7 +67,7 @@ export async function handleBrowserRoutingMethod(
       const p = JSON.parse(params) as Record<string, unknown>;
       const browserId = str(p.browserId, 32);
       const region = str(p.region, 32);
-      const regionLabel = str(p.regionLabel, 64) ?? region;
+      const regionLabel = str(p.regionLabel, 96) ?? region;
       const accessKey = str(p.accessKey, 8192);
       const hasExit = p.exitId !== null && p.exitId !== undefined;
       const exitId = hasExit ? str(p.exitId, 64) : null;
@@ -80,11 +81,19 @@ export async function handleBrowserRoutingMethod(
       ) {
         throw new Error('Invalid Browser Routing request.');
       }
+      const expectedExitIp =
+        typeof p.expectedExitIp === 'string' && IPV4.test(p.expectedExitIp)
+          ? p.expectedExitIp
+          : null;
+      const mode = p.mode === 'pinned' || p.mode === 'auto' ? p.mode : 'legacy';
       const session = await manager().launch({
         browserId,
         region,
         regionLabel: regionLabel ?? region,
         exitId,
+        exitLabel: str(p.exitLabel, 64),
+        expectedExitIp,
+        mode,
         accessKey,
       });
       return JSON.stringify({session});

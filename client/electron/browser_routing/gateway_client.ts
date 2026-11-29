@@ -43,7 +43,7 @@ export interface GatewayStats {
 interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
-  timer: NodeJS.Timeout;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -188,8 +188,9 @@ export class GatewayClient extends EventEmitter {
     if (!this.proc) return;
     this.proc.stdin.end();
     const proc = this.proc;
-    setTimeout(() => {
+    const t = setTimeout(() => {
       if (proc.exitCode === null) proc.kill();
-    }, 3000).unref();
+    }, 3000) as unknown as {unref?: () => void};
+    t.unref?.();
   }
 }

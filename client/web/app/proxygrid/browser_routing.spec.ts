@@ -12,24 +12,64 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {ActiveRegion, VpnStatus} from './api';
+import type {RoutingKey} from './account';
+import {LocationsResponse, ProxyGridApiError, VpnStatus} from './api';
 import {
   BrowserRoutingController,
   PROXYGRID_BROWSER_ID,
   RoutingAccount,
 } from './browser_routing';
+import {ResolvedSelection} from './exits';
 import {BrowserRoutingBackend, RoutingSession} from '../platform';
+
+const SEOUL: LocationsResponse = {
+  countries: [
+    {
+      country: 'KR',
+      label: 'South Korea',
+      locations: [
+        {
+          location: 'ap-northeast-2',
+          label: 'Seoul',
+          exits: [
+            {
+              exit_id: 'sel1',
+              label: 'Seoul 1',
+              ipv4: '198.51.100.1',
+              status: 'available',
+            },
+            {
+              exit_id: 'sel2',
+              label: 'Seoul 2',
+              ipv4: '198.51.100.2',
+              status: 'available',
+            },
+            {
+              exit_id: 'sel3',
+              label: 'Seoul 3',
+              ipv4: '198.51.100.3',
+              status: 'available',
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 function session(overrides: Partial<RoutingSession> = {}): RoutingSession {
   return {
     id: 's1',
     browserId: 'chrome',
     browserName: 'Google Chrome',
-    region: 'ap-northeast-1',
-    regionLabel: 'Tokyo',
+    region: 'ap-northeast-2',
+    regionLabel: 'Seoul',
     exitId: null,
+    exitLabel: null,
+    expectedExitIp: null,
+    mode: 'auto',
     status: 'connected',
-    exitIp: '57.182.95.104',
+    exitIp: '198.51.100.1',
     bytesUp: 0,
     bytesDown: 0,
     startedAt: 0,
@@ -37,7 +77,7 @@ function session(overrides: Partial<RoutingSession> = {}): RoutingSession {
   };
 }
 
-function setup(activeRegions: ActiveRegion[]) {
+function setup(locations: LocationsResponse | null, key?: Partial<RoutingKey>) {
   const backend = jasmine.createSpyObj<BrowserRoutingBackend>('backend', [
     'browsers',
     'launch',
@@ -50,12 +90,37 @@ function setup(activeRegions: ActiveRegion[]) {
     {id: 'firefox', name: 'Firefox', kind: 'firefox'},
   ]);
   backend.launch.and.callFake(async req => session({exitId: req.exitId}));
-  const keys: Array<[string, string | null]> = [];
+  backend.stop.and.resolveTo();
+  const selections: Array<[ResolvedSelection, boolean | undefined]> = [];
+  let keyError: Error | null = null;
   const account: RoutingAccount = {
-    current: {status: null as VpnStatus | null, activeRegions},
-    async routingAccessKey(region, exitId) {
-      keys.push([region, exitId]);
-      return 'ssconf://api.proxygrid.net/vpn/c/token';
+    current: {
+      status: null as VpnStatus | null,
+      activeRegions: [{region: 'ap-northeast-2', label: 'Seoul'}],
+    },
+    async routingLocations() {
+      return locations;
+    },
+    async routingKey(selection, rotate) {
+      selections.push([selection, rotate]);
+      if (keyError) throw keyError;
+      const pinned =
+        selection.kind === 'selector' && 'exit_id' in selection.selector;
+      const id = pinned
+        ? (selection.selector as {exit_id: string}).exit_id
+        : 'sel1';
+      return {
+        accessKey: 'ssconf://api.proxygrid.net/vpn/c/token',
+        mode: pinned ? 'pinned' : 'auto',
+        exit: {
+          exitId: id,
+          label: id,
+          ipv4: `198.51.100.${id.slice(-1)}`,
+          draining: false,
+        },
+        migratedFrom: null,
+        ...key,
+      };
     },
   };
   const opened: string[] = [];
@@ -67,12 +132,18 @@ function setup(activeRegions: ActiveRegion[]) {
       return true;
     }
   );
-  return {backend, controller, keys, opened};
+  return {
+    backend,
+    controller,
+    selections,
+    opened,
+    failKey: (e: Error) => (keyError = e),
+  };
 }
 
 describe('BrowserRoutingController', () => {
   it('lists ProxyGrid Browser first, then the detected browsers', async () => {
-    const {controller} = setup([]);
+    const {controller} = setup(null);
     expect((await controller.browsers()).map(b => b.id)).toEqual([
       PROXYGRID_BROWSER_ID,
       'chrome',
@@ -80,52 +151,111 @@ describe('BrowserRoutingController', () => {
     ]);
   });
 
-  it('launches with the region key and lets the server pick the exit by default', async () => {
-    const {controller, backend, keys} = setup([
-      {region: 'ap-northeast-1', label: 'Tokyo'},
-    ]);
-    const r = await controller.launch('chrome', 'ap-northeast-1', null);
-    expect(r.kind).toEqual('session');
-    expect(keys).toEqual([['ap-northeast-1', null]]);
-    expect(backend.launch).toHaveBeenCalledOnceWith({
-      browserId: 'chrome',
-      region: 'ap-northeast-1',
-      regionLabel: 'Tokyo',
-      exitId: null,
-      accessKey: 'ssconf://api.proxygrid.net/vpn/c/token',
+  it('runs three browsers on three exits of one country, each with its server-reported IP', async () => {
+    const {controller, backend, selections} = setup(SEOUL);
+    await controller.launch('chrome', {
+      country: 'KR',
+      location: 'ap-northeast-2',
+      exitId: 'sel1',
     });
+    await controller.launch('firefox', {
+      country: 'KR',
+      location: 'ap-northeast-2',
+      exitId: 'sel2',
+    });
+    await controller.launch('edge', {
+      country: 'KR',
+      location: 'ap-northeast-2',
+      exitId: 'sel3',
+    });
+    expect(
+      selections.map(([s]) => (s.kind === 'selector' ? s.selector : null))
+    ).toEqual([{exit_id: 'sel1'}, {exit_id: 'sel2'}, {exit_id: 'sel3'}]);
+    expect(selections.every(([, rotate]) => !rotate)).toBeTrue();
+    const reqs = backend.launch.calls.allArgs().map(([r]) => r);
+    expect(
+      reqs.map(r => [r.browserId, r.exitId, r.expectedExitIp, r.mode])
+    ).toEqual([
+      ['chrome', 'sel1', '198.51.100.1', 'pinned'],
+      ['firefox', 'sel2', '198.51.100.2', 'pinned'],
+      ['edge', 'sel3', '198.51.100.3', 'pinned'],
+    ]);
   });
 
-  it('requests the chosen exit when the region has several', async () => {
-    const {controller, keys} = setup([
-      {
-        region: 'ap-northeast-1',
-        label: 'Tokyo',
-        exits: [
-          {id: 'a', public_ip: '203.0.113.1'},
-          {id: 'b', public_ip: '203.0.113.2'},
-        ],
-      },
-    ]);
-    await controller.launch('firefox', 'ap-northeast-1', 'b');
-    expect(keys).toEqual([['ap-northeast-1', 'b']]);
+  it('falls back to the legacy region key while /vpn/locations is missing', async () => {
+    const {controller, selections} = setup(null);
+    await controller.launch('chrome', {
+      country: 'KR',
+      location: null,
+      exitId: null,
+    });
+    expect(selections[0][0]).toEqual(
+      jasmine.objectContaining({
+        kind: 'legacy-region',
+        region: 'ap-northeast-2',
+      })
+    );
   });
 
-  it('hands ProxyGrid Browser a launch link instead of a gateway', async () => {
-    const {controller, backend, keys, opened} = setup([
-      {region: 'us-east-1', label: 'Virginia'},
-    ]);
-    const r = await controller.launch(PROXYGRID_BROWSER_ID, 'us-east-1', null);
-    expect(r.kind).toEqual('handed-off');
-    expect(opened).toEqual(['proxygrid-browser://launch?region=us-east-1']);
-    expect(keys).toEqual([]);
+  it('shows the exact server message and launches nothing when a pinned exit is unavailable', async () => {
+    const {controller, backend, failKey} = setup(SEOUL);
+    failKey(
+      new ProxyGridApiError(
+        409,
+        'This exit is unavailable right now. Choose another exit or Auto.',
+        'exit_unavailable'
+      )
+    );
+    await expectAsync(
+      controller.launch('chrome', {
+        country: 'KR',
+        location: 'ap-northeast-2',
+        exitId: 'sel2',
+      })
+    ).toBeRejectedWithError(
+      'This exit is unavailable right now. Choose another exit or Auto.'
+    );
     expect(backend.launch).not.toHaveBeenCalled();
   });
 
-  it('refuses a location that is not available', async () => {
-    const {controller} = setup([{region: 'us-east-1', label: 'Virginia'}]);
-    await expectAsync(
-      controller.launch('chrome', 'eu-central-1', null)
-    ).toBeRejectedWithError(/not available/);
+  it('tells the user when an auto key moved to another exit', async () => {
+    const {controller} = setup(SEOUL, {migratedFrom: 'sel2'});
+    const r = await controller.launch('chrome', {
+      country: 'KR',
+      location: null,
+      exitId: null,
+    });
+    expect(r.kind === 'session' && r.notice).toEqual(
+      'Exit changed because Seoul 2 became unavailable.'
+    );
+  });
+
+  it('switches a session only on request: stop, then relaunch the same browser', async () => {
+    const {controller, backend} = setup(SEOUL);
+    backend.list.and.resolveTo([session({id: 's9', browserId: 'firefox'})]);
+    await controller.switchSession('s9', {
+      country: 'KR',
+      location: 'ap-northeast-2',
+      exitId: 'sel3',
+    });
+    expect(backend.stop).toHaveBeenCalledOnceWith('s9');
+    expect(backend.launch.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({browserId: 'firefox', exitId: 'sel3'})
+    );
+  });
+
+  it('hands ProxyGrid Browser a launch link with region, location and exit, and no key', async () => {
+    const {controller, backend, selections, opened} = setup(SEOUL);
+    const r = await controller.launch(PROXYGRID_BROWSER_ID, {
+      country: 'KR',
+      location: 'ap-northeast-2',
+      exitId: 'sel3',
+    });
+    expect(r.kind).toEqual('handed-off');
+    expect(opened).toEqual([
+      'proxygrid-browser://launch?v=1&region=ap-northeast-2&location=ap-northeast-2&exit=sel3',
+    ]);
+    expect(selections).toEqual([]);
+    expect(backend.launch).not.toHaveBeenCalled();
   });
 });

@@ -163,6 +163,16 @@ func fetchDynamicKey(ctx context.Context, ssconf string, base transport.StreamDi
 		return "", errors.New("dynamic key response is too large")
 	}
 	if resp.StatusCode != http.StatusOK {
+		// The server explains unavailable or removed exits and quota limits in the body, for
+		// example {"error": {"message": "This exit is unavailable right now. ..."}}.
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &e) == nil && e.Error.Message != "" && len(e.Error.Message) <= 300 {
+			return "", errors.New(e.Error.Message)
+		}
 		return "", fmt.Errorf("dynamic key fetch failed: HTTP %d", resp.StatusCode)
 	}
 	return string(body), nil

@@ -82,17 +82,43 @@ Firefox prefs:
 - HTTP/3 off, no prefetch or predictor.
 - WebRTC ICE limited to proxied, default-address, no-host candidates.
 
-## Countries and exit IPs
+## Countries, locations and exits
 
-The UI asks for a browser, then a country, then an exit IP (or **Auto**). Changing the exit
-keeps the country.
-- `client/web/app/proxygrid/exits.ts` is the only code that reads the exit list.
-- While the backend lists no exits (today), each region has exactly one exit, its server. No
-  picker is shown; the IP appears once measured. The client never invents exits.
-- With an exit chosen, the key comes from `POST /vpn/keys {region, exit_id}`, which is bound to
-  that exit on the server.
-- For Auto or a single exit, the region's existing key is reused, the same one the system VPN
-  uses. No key is created per launch.
+The picker is **country → location → exit**, with Auto at each level (for example "United
+States: Auto", a specific US location, or a specific exit). Changing the exit keeps the country
+and location. The code reads the list, not the count: today each location has one exit.
+
+- **Catalog:** `GET /vpn/locations` (exit pools API v1), parsed in
+  `client/web/app/proxygrid/exits.ts`. While that endpoint returns 404 (not deployed), the
+  catalog is built from `GET /vpn/plans` regions: one location and one exit per region, using
+  the legacy region key. Exits are never invented.
+- **Keys:** `POST /vpn/keys` with one selector:
+  - `{exit_id}` for a specific exit (pinned);
+  - `{location}` for Auto in a location, or in a country that has only one location;
+  - `{country}` for Auto across a country.
+  Selector keys are reused server side. `rotate: true` is sent only on an explicit user action,
+  so no key is created per launch.
+- **Exit check:** the key response carries the exit's IPv4 (`key.exit.ipv4`). Before the browser
+  starts, the gateway measures the session's real exit IP; if it differs, the launch is refused
+  ("Exit IP mismatch"). A later check that differs marks the session `exit_mismatch`.
+- **Errors fail closed with the server's exact message:** `exit_unavailable`,
+  `exit_full_for_free`, `no_exit_available`, unknown selectors, and the dynamic key's 503 or 410
+  message. A pinned session is never moved to another exit.
+- **Auto key moves** (`migrated_from`) are shown once: "Exit changed because Seoul 2 became
+  unavailable."
+- **Sticky sessions:** a session keeps the dialer (and so the exit) it started with for its whole
+  life. Changing the picker only affects new launches. **Switch exit** restarts that one browser
+  on the newly selected exit; other sessions are not touched.
+- **ProxyGrid Browser** gets
+  `proxygrid-browser://launch?v=1&region=<region>[&location=<location>][&exit=<exit_id>]`, with
+  no keys or tokens. An absent location or exit means Auto. Country-wide Auto has no
+  `region`-free form, so it passes the country's first available location as `region`.
+
+## IPv6
+
+IPv6 is not routed in managed sessions until it is proven to go through the tunnel end to end:
+the gateway refuses IPv6 literal targets. Names are resolved by the VPN server, so a browser never
+needs a local IPv6 path. The CI test checks that a page cannot reach an IPv6 address.
 
 ## Tests
 
@@ -111,13 +137,20 @@ keeps the country.
 - `.github/workflows/browser-routing.yml` (Windows and macOS runners) runs those tests, then
   `client/electron/browser_routing/test/routing_network_test.mjs`. That test uses real browsers
   and real packets:
-  - Chrome, Edge, Firefox and a fourth Chromium session start at the same time, each on its own
-    gateway and simulated exit (local Shadowsocks servers sending from 127.0.0.11 onwards).
+  - Three exits in one country (local Shadowsocks servers sending from 127.0.0.11, .12, .13).
+    Chrome on KR #1, Firefox on KR #2, Edge on KR #3 and a fourth Chromium session sharing KR
+    #1's key start at the same time, each on its own gateway.
+  - A launch whose server-reported exit IP does not match the measured one is refused.
+  - Sticky: switching one session to another exit restarts only that browser; the others keep
+    their exits.
+  - IPv6 targets are not reachable.
   - Exit consistency: every request leaves from its exit, matching the gateway's measurement.
   - Remote DNS: the test name exists only at the servers.
-  - Killing one exit blocks only that browser; stopping one session leaves the others running.
+  - Killing one exit blocks only that browser (no move to another exit); the others keep loading.
   - Leak checks:
-    - Chromium net-log: no local DNS, QUIC or direct UDP;
+    - Chromium net-log: no local DNS, no QUIC session or packet, no UDP packet sent (Chrome's
+      IPv6 reachability check connects a UDP socket without sending; it is listed, not
+      counted);
     - Firefox: DNS log;
     - WebRTC: candidates.
   - Refusal of a non-browser process and of the LAN address.
