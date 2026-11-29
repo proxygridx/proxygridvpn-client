@@ -464,6 +464,60 @@ function mockLocations(exits) {
   return {countries};
 }
 
+// Standard automation flags (Puppeteer's defaults): CI windows may be hidden or occluded (macOS
+// runners, browsers that ignore --headless), and Chromium would otherwise throttle or background
+// the test page. They change scheduling only, nothing about networking or the route.
+const CHROMIUM_TEST_FLAGS = [
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-backgrounding-occluded-windows',
+  // No --disable-features here: Chromium keeps only the last such switch, which would undo the
+  // launcher's own --disable-features (prediction, DoH, async DNS).
+];
+
+/**
+ * Makes sure each route's test page is running its script (it reports "load" first). A page
+ * that stays silent is diagnosed over DevTools: its tabs are logged, the test tab is brought to
+ * the front (or opened again), and the page gets one more chance. The page's own requests still
+ * go through the route; DevTools is a direct local connection to the browser.
+ */
+async function ensurePagesRunning(sessionsList, routes, echoPort) {
+  for (const s of sessionsList) {
+    const r = routes.get(s.id);
+    if (!r || r.kind !== 'chromium' || !r.devtoolsPort) continue;
+    const end = Date.now() + 15000;
+    while (Date.now() < end && !rec(r.token).load) await sleep(250);
+    if (rec(r.token).load) continue;
+    const base = `http://127.0.0.1:${r.devtoolsPort}`;
+    let targets = [];
+    try {
+      targets = await (await fetch(`${base}/json/list`)).json();
+    } catch (e) {
+      note(`${s.browserId}/${s.exitId}: page silent after 15 s and DevTools unreachable (${e.message})`);
+      continue;
+    }
+    const summary = targets.map(t => `${t.type}:${String(t.url).replace(/s=[^&]+/, 's=…').slice(0, 80)}`).join(' | ');
+    const page = targets.find(t => t.type === 'page' && String(t.url).includes(r.token));
+    let action;
+    try {
+      if (page) {
+        await fetch(`${base}/json/activate/${page.id}`);
+        action = 'activated the test tab';
+      } else {
+        const url = `http://${TEST_HOST}:${echoPort}/page?s=${r.token}`;
+        await fetch(`${base}/json/new?${encodeURIComponent(url)}`, {method: 'PUT'});
+        action = 'opened the test page in a new tab';
+      }
+    } catch (e) {
+      action = `could not act on the tab (${e.message})`;
+    }
+    const end2 = Date.now() + 20000;
+    while (Date.now() < end2 && !rec(r.token).load) await sleep(250);
+    note(`${s.browserId}/${s.exitId}: test page silent after 15 s; tabs: ${summary || 'none'}; ${action}; ` +
+      (rec(r.token).load ? 'the page then ran' : 'the page still did not run'));
+  }
+}
+
 async function waitTicks(tokens, n, ms = 60000) {
   const end = Date.now() + ms;
   while (Date.now() < end && tokens.some(t => rec(t).ticks.length < n)) await sleep(500);
@@ -500,7 +554,7 @@ async function main() {
     exitIpUrl: `http://${TEST_HOST}:${echoPort}/ip`,
     exitGraceMs: 1000,
     browsers: () => all,
-    extraArgs: b => (b.kind === 'firefox' ? ['-headless'] : ['--headless=new', '--disable-gpu']),
+    extraArgs: b => (b.kind === 'firefox' ? ['-headless'] : ['--headless=new', '--disable-gpu', ...CHROMIUM_TEST_FLAGS]),
   });
   process.env.MOZ_LOG = 'nsHostResolver:5';
   process.env.MOZ_LOG_FILE = path.join(WORK, 'firefox-dns');
@@ -515,12 +569,13 @@ async function main() {
       const token = `t${n}${randomBytes(3).toString('hex')}`;
       const browser = all.find(b => b.id === req.browserId);
       const netlog = path.join(WORK, `netlog-${n}.json`);
+      const devtoolsPort = browser?.kind === 'chromium' ? await freePort() : null;
       const session = await sessions.launch({
         ...req,
         startUrl: `http://${TEST_HOST}:${echoPort}/page?s=${token}`,
-        extraArgs: browser?.kind === 'chromium' ? [`--log-net-log=${netlog}`] : [],
+        extraArgs: browser?.kind === 'chromium' ? [`--log-net-log=${netlog}`, `--remote-debugging-port=${devtoolsPort}`] : [],
       });
-      routes.set(session.id, {token, browserId: req.browserId, netlog, kind: browser?.kind, exitIp: req.expectedExitIp});
+      routes.set(session.id, {token, browserId: req.browserId, netlog, kind: browser?.kind, exitIp: req.expectedExitIp, devtoolsPort});
       return session;
     },
     list: async () => sessions.refreshStats(),
@@ -550,6 +605,7 @@ async function main() {
   const jp = await controller.autoAssign(plan.slice(0, 2));
   check('Japan: two routes launched', jp.errors.length === 0 && live().length === 2, jp.errors.join('; '));
   const jpSessions = live();
+  await ensurePagesRunning(jpSessions, routes, echoPort);
   const jpTokens = jpSessions.map(tokenOf);
   await waitTicks(jpTokens, 3);
   for (const s of jpSessions) {
@@ -566,6 +622,7 @@ async function main() {
   const more = await controller.autoAssign(plan.slice(2, 4));
   check('Korea: the other routes launched', more.errors.length === 0, more.errors.join('; '));
   const kr = live();
+  await ensurePagesRunning(kr, routes, echoPort);
   const krTokens = kr.map(tokenOf);
   const jpTicksAfterSwitch = jpTokens.map(t => rec(t).ticks.length);
   await waitTicks(krTokens, 4);
