@@ -251,7 +251,7 @@ jobs:
           - arch: arm64
             os: windows-11-arm
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,6 +265,30 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: go build -o ss-test-server.exe ./client/go/outline/cmd/ss-test-server
+      # Test F (x64 host with browsers): system VPN plus Browser Routing at the same time.
+      - name: Prepare Test F (system VPN plus Browser Routing)
+        if: matrix.arch == 'ia32'
+        shell: bash
+        run: |
+          set -euo pipefail
+          W="$(pwd -W)"
+          go build -o bind-probe.exe ./client/go/outline/cmd/bind-probe
+          GOBIN="$(pwd -W)" go install github.com/Jigsaw-Code/outline-ss-server/cmd/outline-ss-server@v1.9.2
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx tsc --outDir "$RUNNER_TEMP/br" --rootDir client --module commonjs \
+            --moduleResolution node --target es2022 --lib es2022,dom --esModuleInterop \
+            --skipLibCheck --types node \
+            client/electron/browser_routing/browsers.ts \
+            client/electron/browser_routing/gateway_client.ts \
+            client/electron/browser_routing/sessions.ts \
+            client/web/app/proxygrid/browser_routing.ts
+          {
+            echo "BR_JS=$RUNNER_TEMP/br"
+            echo "BIND_PROBE=$W/bind-probe.exe"
+            echo "SS_SERVER=$W/ss-test-server.exe"
+            echo "OUTLINE_SS_SERVER=$W/outline-ss-server.exe"
+            echo "TEST_F=$W/client/electron/browser_routing/test/system_vpn_coexistence.ps1"
+          } >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: installer-${{ matrix.arch }}
@@ -276,7 +300,8 @@ jobs:
             -Installer (Get-Item "dist\ProxyGridVPN-$($env:VERSION -replace '^proxygridvpn-v', '')-${{ matrix.arch }}.exe").FullName `
             -SessionServerExe (Resolve-Path ss-test-server.exe).Path `
             -ExpectedVersion ($env:VERSION -replace '^proxygridvpn-v', '') `
-            -AccountSignIn:$${{ vars.PROXYGRID_USER_POOL_ID != '' }}
+            -AccountSignIn:$${{ vars.PROXYGRID_USER_POOL_ID != '' }} `
+            -WhileConnected "$env:TEST_F"
 
   collect-installers:
     needs: [package, installer-smoke-test]

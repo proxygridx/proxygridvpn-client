@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import {
+  browserLaunchUrl,
   BROWSER_DOWNLOAD_URL,
   isAllowedBrowserLink,
   OPEN_BROWSER_URL,
@@ -65,5 +66,33 @@ describe('openBrowserLink', () => {
       })
     ).toEqual('rejected');
     expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('allows Browser Routing launch links with region, location and exit only', () => {
+    expect(browserLaunchUrl({region: 'ap-northeast-2'})).toEqual(
+      'proxygrid-browser://launch?v=1&region=ap-northeast-2'
+    );
+    const full = browserLaunchUrl({
+      region: 'ap-northeast-2',
+      location: 'ap-northeast-2',
+      exit: 'sel4',
+    });
+    expect(full).toEqual(
+      'proxygrid-browser://launch?v=1&region=ap-northeast-2&location=ap-northeast-2&exit=sel4'
+    );
+    expect(isAllowedBrowserLink(full)).toBeTrue();
+    expect(
+      isAllowedBrowserLink(browserLaunchUrl({region: 'us-east-1'}))
+    ).toBeTrue();
+    for (const url of [
+      'proxygrid-browser://launch?region=us-east-1',
+      'proxygrid-browser://launch?v=1&region=',
+      'proxygrid-browser://launch?v=1&region=US-EAST-1',
+      'proxygrid-browser://launch?v=1&region=us-east-1&key=x',
+      'proxygrid-browser://launch?v=1&region=us-east-1&exit=a b',
+      'proxygrid-browser://launch?v=1&region=../x',
+    ]) {
+      expect(isAllowedBrowserLink(url)).withContext(url).toBeFalse();
+    }
   });
 });

@@ -36,6 +36,10 @@ import {
 import {autoUpdater} from 'electron-updater';
 
 import {AppSettingsStore} from './app_settings';
+import {
+  handleBrowserRoutingMethod,
+  shutdownBrowserRouting,
+} from './browser_routing/ipc';
 import {lookupIp} from './connectivity';
 import {invokeGoMethod} from './go_plugin';
 import {GoVpnTunnel} from './go_vpn_tunnel';
@@ -406,6 +410,7 @@ function createTrayIconImage(imageName: string) {
 // window 'close' event to support minimizing to the system tray.
 async function quitApp() {
   isAppQuitting = true;
+  await shutdownBrowserRouting().catch(console.error);
   await stopVpn();
   app.quit();
 }
@@ -781,8 +786,11 @@ function main() {
           await stopVpn();
           return '';
 
-        default:
+        default: {
+          const routed = await handleBrowserRoutingMethod(method, params);
+          if (routed !== undefined) return routed;
           return await invokeGoMethod(method, params);
+        }
       }
     }
   );

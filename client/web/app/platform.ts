@@ -53,4 +53,13 @@ export interface DesktopIntegration {
   openBrowserLink(url: string): Promise<boolean>;
   /** Why a request to ProxyGrid sign-in or the API failed, or null if it now works. */
   diagnoseConnection(url: string): Promise<string | null>;
+  /** Browser Routing (managed browsers on their own gateways). Undefined where unsupported. */
+  browserRouting?: import('./proxygrid/routing_types').BrowserRoutingBackend;
 }
+
+export type {
+  BrowserRoutingBackend,
+  RoutingBrowser,
+  RoutingSession,
+  RoutingSessionStatus,
+} from './proxygrid/routing_types';

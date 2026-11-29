@@ -15,13 +15,16 @@
 import {
   isProxyGridKey,
   ActiveRegion,
+  LocationsResponse,
   PROXYGRID_REGIONS,
+  VpnKeyAccess,
   ProxyGridApi,
   regionLabel,
   ProxyGridApiError,
   VpnStatus,
 } from './api';
 import {userMessage} from './errors';
+import {isIPv4} from './exits';
 import {ProxyGridSession, SessionState} from './session';
 import {ServerAlreadyAdded} from '../../model/errors';
 
@@ -41,6 +44,45 @@ export interface ProxyGridAccountState {
 }
 
 /** The subset of the server repository the account needs. */
+/**
+ * What a Browser Routing route needs a key for: a pinned exit (exit pools API), or the legacy
+ * region key while the pools API is not deployed. Routes never use server-side auto keys, which
+ * the server may move to another exit.
+ */
+export type RouteKeyRequest =
+  | {kind: 'pinned'; exitId: string; location: string}
+  | {kind: 'legacy-region'; location: string};
+
+/** A Browser Routing session key and the exit the server bound it to. */
+export interface RoutingKey {
+  accessKey: string;
+  mode: 'pinned' | 'auto' | 'legacy';
+  /** The exit from the key response; null for legacy region keys. */
+  exit: {
+    exitId: string;
+    label: string;
+    ipv4: string | null;
+    country: string | null;
+    location: string | null;
+    draining: boolean;
+  } | null;
+  /** The exit id an auto key moved away from (shown once per move), or null. */
+  migratedFrom: string | null;
+}
+
+function routingExit(access: VpnKeyAccess): RoutingKey['exit'] {
+  const exit = access.key.exit;
+  if (!exit || typeof exit.exit_id !== 'string') return null;
+  return {
+    exitId: exit.exit_id,
+    label: exit.label ?? exit.exit_id,
+    ipv4: isIPv4(exit.ipv4) ? exit.ipv4 : null,
+    country: typeof exit.country === 'string' ? exit.country : null,
+    location: typeof exit.location === 'string' ? exit.location : null,
+    draining: exit.draining === true,
+  };
+}
+
 export interface AccountServerStore {
   add(accessKey: string): Promise<void>;
   forget(serverId: string): Promise<void>;
@@ -276,6 +318,95 @@ export class ProxyGridAccount {
     this.update({serverId: id});
     void this.refresh();
     return id;
+  }
+
+  private seenMigrations = new Map<string, string>();
+
+  /** The exit an auto key moved away from, the first time this move is seen; else null. */
+  private newMigration(
+    selection: RouteKeyRequest,
+    m: VpnKeyAccess['migrated_from']
+  ): string | null {
+    if (!m?.exit_id || !m.at) return null;
+    const key = JSON.stringify(selection);
+    if (this.seenMigrations.get(key) === m.at) return null;
+    this.seenMigrations.set(key, m.at);
+    return m.exit_id;
+  }
+
+  /** GET /vpn/locations, or null while the backend does not have it (404). */
+  routingLocations(): Promise<LocationsResponse | null> {
+    return this.withAuthRetry(() => this.api.locations());
+  }
+
+  /**
+   * The key for a Browser Routing session. Selector keys (exit pools) are reused server side
+   * (reuse: true) unless the user explicitly asks for a new one (rotate). The legacy region key
+   * is the region's existing key, the same one the system VPN uses. Nothing here creates a key
+   * per launch: key creation is rate limited per day.
+   */
+  async routingKey(
+    selection: RouteKeyRequest,
+    rotate = false
+  ): Promise<RoutingKey> {
+    const region = selection.location;
+    if (isQuotaBlocked(this.state.status, region)) {
+      throw new Error(QUOTA_MESSAGE);
+    }
+    const regionStatus = this.state.status?.regions.find(
+      r => r.region === region
+    );
+    if (regionStatus?.key?.status === 'suspended_admin') {
+      throw new Error(
+        'VPN access for this account is paused. Contact ProxyGrid support.'
+      );
+    }
+    if (this.session.state.kind !== 'signedIn') {
+      throw new Error('Sign in to ProxyGrid first.');
+    }
+    if (selection.kind === 'pinned') {
+      const access = await this.withAuthRetry(() =>
+        this.api.createSelectorKey({exit_id: selection.exitId}, rotate)
+      );
+      return {
+        accessKey: access.ssconf_url,
+        mode: access.key.selection?.mode === 'pinned' ? 'pinned' : 'auto',
+        exit: routingExit(access),
+        migratedFrom: this.newMigration(selection, access.migrated_from),
+      };
+    }
+    const serverId = this.findServerForRegion(region);
+    const server = serverId
+      ? this.proxyGridServers().find(s => s.id === serverId)
+      : undefined;
+    if (server) {
+      return {
+        accessKey: server.key,
+        mode: 'legacy',
+        exit: null,
+        migratedFrom: null,
+      };
+    }
+    const keyId =
+      regionStatus?.key && regionStatus.key.status !== 'revoked'
+        ? regionStatus.key.key_id
+        : null;
+    const access = await this.withAuthRetry(async () => {
+      if (keyId) {
+        try {
+          return await this.api.keyAccess(keyId);
+        } catch (e) {
+          if (!(e instanceof ProxyGridApiError && e.status === 404)) throw e;
+        }
+      }
+      return this.api.createKey(region);
+    });
+    return {
+      accessKey: access.ssconf_url,
+      mode: 'legacy',
+      exit: routingExit(access),
+      migratedFrom: null,
+    };
   }
 
   /** Signs out and removes every ProxyGrid key from the device. */

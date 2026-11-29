@@ -23,7 +23,10 @@ param(
   [string]$ExpectedVersion = '',
   # Optional: check from the installed app that ProxyGrid sign-in (Cognito) is reachable. Needs
   # Node 22 and a build with the ProxyGrid account configuration.
-  [switch]$AccountSignIn
+  [switch]$AccountSignIn,
+  # Optional: passed to vpn_session_test.ps1 -WhileConnected (Test F: system VPN plus Browser
+  # Routing).
+  [string]$WhileConnected = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -123,7 +126,9 @@ if ($dir -and $AccountSignIn) { Test-AccountSignIn 'after install' }
 
 if ($dir -and $SessionServerExe) {
   Write-Host "`n=== VPN session test ==="
-  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'vpn_session_test.ps1') -InstallDir $dir -ServerExe $SessionServerExe
+  $sessionArgs = @('-InstallDir', $dir, '-ServerExe', $SessionServerExe)
+  if ($WhileConnected) { $sessionArgs += @('-WhileConnected', $WhileConnected) }
+  & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'vpn_session_test.ps1') @sessionArgs
   Check 'VPN session test' { $LASTEXITCODE -eq 0 }
   Write-Host "=== end of VPN session test ===`n"
   if ($AccountSignIn) { Test-AccountSignIn 'after VPN connect and disconnect' }

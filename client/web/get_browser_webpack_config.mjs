@@ -29,6 +29,7 @@ export const getBrowserWebpackConfig = (platform, buildMode) => {
   switch (platform) {
     case 'linux':
     case 'windows':
+    case 'mac':
       webpackConfig = electronConfig;
       break;
     case 'android':

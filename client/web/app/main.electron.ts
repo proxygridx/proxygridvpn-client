@@ -24,7 +24,12 @@ import {getLocalizationFunction, main} from './main';
 import {installDefaultMethodChannel, MethodChannel} from './method_channel';
 import {VpnApi} from './outline_server_repository/vpn';
 import {ElectronVpnApi} from './outline_server_repository/vpn.electron';
-import {DesktopIntegration} from './platform';
+import {
+  BrowserRoutingBackend,
+  DesktopIntegration,
+  RoutingBrowser,
+  RoutingSession,
+} from './platform';
 import {SecretBackend} from './secure_storage';
 import {AbstractUpdater} from './updater';
 import {UrlInterceptor} from './url_interceptor';
@@ -195,7 +200,56 @@ const electronSecretBackend: SecretBackend = {
   },
 };
 
+async function invokeJson<T>(method: string, params: unknown): Promise<T> {
+  const out = await window.electron.methodChannel.invoke(
+    'invoke-method',
+    method,
+    JSON.stringify(params)
+  );
+  return (out ? JSON.parse(out) : {}) as T;
+}
+
+const electronBrowserRouting: BrowserRoutingBackend = {
+  async browsers() {
+    return (
+      await invokeJson<{browsers: RoutingBrowser[]}>(
+        'BrowserRoutingBrowsers',
+        {}
+      )
+    ).browsers;
+  },
+  async launch(req) {
+    return (
+      await invokeJson<{session: RoutingSession}>('BrowserRoutingLaunch', req)
+    ).session;
+  },
+  async list() {
+    return (
+      await invokeJson<{sessions: RoutingSession[]}>('BrowserRoutingList', {})
+    ).sessions;
+  },
+  async checkExit(id) {
+    return (
+      await invokeJson<{session: RoutingSession}>('BrowserRoutingCheckExit', {
+        id,
+      })
+    ).session;
+  },
+  async stop(id) {
+    await invokeJson('BrowserRoutingStop', {id});
+  },
+  async addBrowser() {
+    return (
+      await invokeJson<{browser: RoutingBrowser | null}>(
+        'BrowserRoutingAddBrowser',
+        {}
+      )
+    ).browser;
+  },
+};
+
 const electronDesktopIntegration: DesktopIntegration = {
+  browserRouting: electronBrowserRouting,
   async confirmHandoff(email: string) {
     const out = await window.electron.methodChannel.invoke(
       'invoke-method',

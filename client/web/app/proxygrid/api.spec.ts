@@ -57,6 +57,44 @@ describe('ProxyGridApi', () => {
     });
   });
 
+  it('posts exit-pool selectors, with rotate only when asked', async () => {
+    const {fn, calls} = recordingFetch(200, {
+      key: {key_id: 'k'},
+      ssconf_url: 'ssconf://x',
+      reused: true,
+    });
+    const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);
+    await api.createSelectorKey({exit_id: 'sel3'});
+    await api.createSelectorKey({country: 'US'}, true);
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({exit_id: 'sel3'});
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({
+      country: 'US',
+      rotate: true,
+    });
+  });
+
+  it('reads top-level error codes', async () => {
+    const {fn} = recordingFetch(409, {
+      error: 'This exit is unavailable right now. Choose another exit or Auto.',
+      code: 'exit_unavailable',
+    });
+    const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);
+    await expectAsync(
+      api.createSelectorKey({exit_id: 'sel2'})
+    ).toBeRejectedWith(
+      jasmine.objectContaining({status: 409, code: 'exit_unavailable'})
+    );
+  });
+
+  it('treats a missing /vpn/locations as not available yet', async () => {
+    const api = new ProxyGridApi(
+      async () => 't',
+      'https://api.test',
+      recordingFetch(404, {error: 'Not found'}).fn
+    );
+    expect(await api.locations()).toBeNull();
+  });
+
   it('escapes key ids in paths', async () => {
     const {fn, calls} = recordingFetch(200, {});
     const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);

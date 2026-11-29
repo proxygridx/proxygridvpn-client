@@ -25,7 +25,7 @@ import {getWebpackBuildMode} from '../build/get_webpack_build_mode.mjs';
 import {runWebpack} from '../build/run_webpack.mjs';
 
 const ELECTRON_BUILD_DIR = 'output';
-const ELECTRON_PLATFORMS = ['linux', 'windows'];
+const ELECTRON_PLATFORMS = ['linux', 'windows', 'mac'];
 
 export async function main(...parameters) {
   const {platform, buildMode, sentryDsn, versionName} =

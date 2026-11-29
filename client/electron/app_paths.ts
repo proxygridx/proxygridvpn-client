@@ -29,7 +29,12 @@ const NODE_ARCH_TO_GO_ARCH: Record<string, string> = {
 
 function platformBinaryDir() {
   const goArch = NODE_ARCH_TO_GO_ARCH[os.arch()] ?? os.arch();
-  return `${IS_WINDOWS ? 'windows' : 'linux'}-${goArch}`;
+  const platform = IS_WINDOWS
+    ? 'windows'
+    : os.platform() === 'darwin'
+      ? 'mac'
+      : 'linux';
+  return `${platform}-${goArch}`;
 }
 
 /**
@@ -63,6 +68,17 @@ export function pathToEmbeddedTun2socksBinary() {
     'client',
     platformBinaryDir(),
     IS_WINDOWS ? 'tun2socks.exe' : 'tun2socks'
+  );
+}
+
+/** The unprivileged Browser Routing gateway helper (client/go/outline/cmd/pg-gateway). */
+export function pathToEmbeddedGatewayBinary() {
+  return path.join(
+    unpackedAppPath(),
+    'output',
+    'client',
+    platformBinaryDir(),
+    IS_WINDOWS ? 'pg-gateway.exe' : 'pg-gateway'
   );
 }
 

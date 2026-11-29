@@ -49,6 +49,8 @@ tasks:
       # workflow). On other platforms this is a no-op.
       WINRES: '{{if eq .TARGET_OS "windows"}}go tool go-winres make --arch {{.TARGET_ARCH}} --out "{{.TASKFILE_DIR}}/outline/electron/rsrc" --file-version "{{.PROXYGRIDVPN_VERSION | default "0.0.0"}}" --product-version "{{.PROXYGRIDVPN_VERSION | default "0.0.0"}}"{{else}}true{{end}}'
       OUTPUT: '{{.OUT_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/tun2socks{{if eq .TARGET_OS "windows"}}.exe{{end}}'
+      # Browser Routing gateway helper (unprivileged; pure Go on Windows and Linux).
+      OUTPUT_GATEWAY: '{{.OUT_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/pg-gateway{{if eq .TARGET_OS "windows"}}.exe{{end}}'
       # Linux=libbackend.so; Windows=backend.dll
       OUTPUT_LIB: '{{.OUT_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/{{if eq .TARGET_OS "linux"}}libbackend.so{{else}}backend.dll{{end}}'
     cmds:
@@ -84,6 +86,10 @@ tasks:
         CC='zig cc -target {{.ZIG_TARGET}}' \
         go build -trimpath -buildmode=c-shared -ldflags="-X=main.version={{.TUN2SOCKS_VERSION}}" -o '{{.OUTPUT_LIB}}' '{{.TASKFILE_DIR}}/outline/electron'
         rm -f '{{.WINRES_DIR}}'/rsrc_windows_*.syso
+      - |
+        set -e
+        GOOS={{.TARGET_OS}} GOARCH={{.TARGET_ARCH}} CGO_ENABLED=0 \
+        go build -trimpath -ldflags="-X=main.version={{.PROXYGRIDVPN_VERSION | default "dev"}}" -o '{{.OUTPUT_GATEWAY}}' '{{.TASKFILE_DIR}}/outline/cmd/pg-gateway'
 
   windows:
     deps: [windows:386]
@@ -107,6 +113,21 @@ tasks:
       CC_ARCH: '{{get (dict "amd64" "x86_64" "arm64" "aarch64" "386" "x86" ) .TARGET_ARCH | default .TARGET_ARCH}}'
     cmds:
       - {task: electron, vars: {TARGET_OS: "linux", TARGET_ARCH: "{{.TARGET_ARCH}}", ZIG_TARGET: "{{.CC_ARCH}}-linux-gnu.2.27"}}
+
+  mac:
+    deps: [mac:arm64]
+
+  mac:*:
+    desc: "Build the Browser Routing gateway for the macOS desktop app (Browser Routing only)"
+    vars:
+      TARGET_ARCH: '{{index .MATCH 0 | default "arm64"}}'
+      OUTPUT_GATEWAY: '{{.OUT_DIR}}/mac-{{.TARGET_ARCH}}/pg-gateway'
+    cmds:
+      - rm -rf "{{dir .OUTPUT_GATEWAY}}" && mkdir -p "{{dir .OUTPUT_GATEWAY}}"
+      # cgo (native clang on macOS) for the libproc peer-process check.
+      - |
+        GOOS=darwin GOARCH={{.TARGET_ARCH}} CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0 \
+        go build -trimpath -ldflags="-X=main.version={{.PROXYGRIDVPN_VERSION | default "dev"}}" -o '{{.OUTPUT_GATEWAY}}' '{{.TASKFILE_DIR}}/outline/cmd/pg-gateway'
 
   android:
     desc: "Build the tun2socks.aar library for Android"

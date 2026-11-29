@@ -187,6 +187,101 @@ describe('ProxyGridSession', () => {
 });
 
 describe('ProxyGridAccount', () => {
+  describe('routingKey', () => {
+    const SEL1 = {
+      kind: 'pinned' as const,
+      exitId: 'sel1',
+      location: 'ap-northeast-1',
+    };
+    const LEGACY = {
+      kind: 'legacy-region' as const,
+      location: 'ap-northeast-1',
+    };
+
+    it('reuses the region key the system VPN already has (legacy)', async () => {
+      const {session, account, api, servers} = setup();
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      await account.ensureRegionServer();
+      api.createKey.calls.reset();
+      const key = await account.routingKey(LEGACY);
+      expect(key.accessKey).toEqual(servers.servers[0].key);
+      expect(key.mode).toEqual('legacy');
+      expect(api.createKey).not.toHaveBeenCalled();
+    });
+
+    it('asks for a reused selector key and returns its exit', async () => {
+      const {session, account, api} = setup();
+      api.createSelectorKey = jasmine
+        .createSpy('createSelectorKey')
+        .and.resolveTo({
+          key: {
+            key_id: 'k2',
+            region: 'ap-northeast-1',
+            status: 'active',
+            selection: {mode: 'pinned', exit_id: 'sel1'},
+            exit: {exit_id: 'sel1', label: 'Tokyo 1', ipv4: '57.182.95.104'},
+          },
+          ssconf_url: 'ssconf://api.proxygrid.net/vpn/c/pinned',
+          reused: true,
+        });
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      const key = await account.routingKey(SEL1);
+      expect(api.createSelectorKey).toHaveBeenCalledOnceWith(
+        {exit_id: 'sel1'},
+        false
+      );
+      expect(key).toEqual({
+        accessKey: 'ssconf://api.proxygrid.net/vpn/c/pinned',
+        mode: 'pinned',
+        exit: {
+          exitId: 'sel1',
+          label: 'Tokyo 1',
+          ipv4: '57.182.95.104',
+          country: null,
+          location: null,
+          draining: false,
+        },
+        migratedFrom: null,
+      });
+    });
+
+    it('reports an auto-key move once', async () => {
+      const {session, account, api} = setup();
+      api.createSelectorKey = jasmine
+        .createSpy('createSelectorKey')
+        .and.resolveTo({
+          key: {
+            key_id: 'k3',
+            region: 'ap-northeast-1',
+            status: 'active',
+            selection: {mode: 'auto'},
+          },
+          ssconf_url: 'ssconf://x',
+          migrated_from: {
+            exit_id: 'tyo2',
+            to_exit_id: 'tyo3',
+            at: '2026-11-29T10:00:00Z',
+            reason: 'exit_unavailable',
+          },
+        });
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      expect((await account.routingKey(SEL1)).migratedFrom).toEqual('tyo2');
+      expect((await account.routingKey(SEL1)).migratedFrom).toBeNull();
+    });
+
+    it('refuses when the data allowance is used up', async () => {
+      const {session, account, api} = setup();
+      api.status.and.resolveTo(status({over_quota: true, remaining_bytes: 0}));
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      await expectAsync(account.routingKey(LEGACY)).toBeRejected();
+      expect(api.createKey).not.toHaveBeenCalled();
+    });
+  });
+
   it('creates a key for the selected region once and reuses it', async () => {
     const {session, account, api, servers} = setup();
     await session.signIn('a@b.c', 'pw');

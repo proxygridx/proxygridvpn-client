@@ -35,15 +35,23 @@ const ELECTRON_PLATFORM_PACKAGING = {
     builderKey: 'linux',
     targetFormat: 'deb',
     // Binary files to keep outside the asar archive so they can be loaded at runtime.
-    binaryFiles: ['libbackend.so', 'tun2socks'],
+    binaryFiles: ['libbackend.so', 'tun2socks', 'pg-gateway'],
     // Non-binary files to include in the package alongside the Go output.
     extraPackageFiles: ['client/electron/icons/png'],
+  },
+  // macOS desktop: Browser Routing only (no system VPN in Electron on macOS), so only the
+  // gateway helper is shipped. Unsigned until a Developer ID Application certificate exists.
+  mac: {
+    builderKey: 'mac',
+    targetFormat: 'dmg',
+    binaryFiles: ['pg-gateway'],
+    extraPackageFiles: [],
   },
   windows: {
     builderKey: 'win',
     targetFormat: 'nsis',
     // Binary files to keep outside the asar archive so they can be loaded at runtime.
-    binaryFiles: ['backend.dll', 'tun2socks.exe'],
+    binaryFiles: ['backend.dll', 'tun2socks.exe', 'pg-gateway.exe'],
     extraPackageFiles: [],
   },
 };
@@ -100,6 +108,7 @@ export async function main(...parameters) {
     )
   );
 
+  electronConfig[packaging.builderKey] ??= {};
   const binaryDir = `output/client/${platform}-${goArch}`;
 
   // Keep the Go-built binaries outside the asar archive so they're loadable
@@ -121,6 +130,16 @@ export async function main(...parameters) {
   if (platform === 'windows' && process.env.PROXYGRIDVPN_WINDOWS_MSI) {
     electronConfig[packaging.builderKey].target.push({arch, target: 'msi'});
     electronConfig.msi = {perMachine: true, oneClick: false};
+  }
+
+  if (platform === 'mac') {
+    Object.assign(electronConfig.mac, {
+      category: 'public.app-category.utilities',
+      icon: 'client/electron/icons/mac/icon.icns',
+      // Not signed or notarized: no Developer ID Application certificate yet. Do not ship.
+      identity: null,
+      hardenedRuntime: false,
+    });
   }
 
   if (prepackaged && platform === 'windows') {

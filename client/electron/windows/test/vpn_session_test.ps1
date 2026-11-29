@@ -20,7 +20,10 @@
 
 param(
   [Parameter(Mandatory = $true)][string]$InstallDir,
-  [Parameter(Mandatory = $true)][string]$ServerExe
+  [Parameter(Mandatory = $true)][string]$ServerExe,
+  # Optional: a script to run while the VPN is connected (after the first traffic checks), with
+  # -InstallDir and -ServerLog. Used for Test F (system VPN plus Browser Routing).
+  [string]$WhileConnected = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -193,6 +196,15 @@ function Test-Traffic([string]$label) {
 try {
   Connect-Vpn 'connect:'
   Test-Traffic 'connected:'
+  if ($WhileConnected) {
+    Write-Host "`n=== while connected: $WhileConnected ==="
+    & pwsh -NoProfile -File $WhileConnected -InstallDir $InstallDir -ServerLog $serverLog
+    Check 'while connected: script passes' { $LASTEXITCODE -eq 0 }
+    Check 'while connected: the system VPN still carries traffic' {
+      (Invoke-WebRequest -Uri 'https://www.example.com/' -UseBasicParsing -TimeoutSec 30).StatusCode -eq 200
+    }
+    Write-Host "=== end of while-connected script ===`n"
+  }
   Disconnect-Vpn 'disconnect:'
   Check 'disconnected: tunnel route removed' {
     $null -eq (Get-NetRoute -DestinationPrefix '0.0.0.0/1' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -eq 'proxygrid-tap0' })

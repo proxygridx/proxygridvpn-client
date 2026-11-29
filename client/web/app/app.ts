@@ -21,6 +21,7 @@ import * as config from './outline_server_repository/config';
 import {DesktopIntegration} from './platform';
 import {ProxyGridAccount} from './proxygrid/account';
 import {isProxyGridKey, ProxyGridApi} from './proxygrid/api';
+import {BrowserRoutingController} from './proxygrid/browser_routing';
 import {userMessage} from './proxygrid/errors';
 import {handleHandoffLink, isHandoffLink} from './proxygrid/handoff';
 import {ProxyGridSession} from './proxygrid/session';
@@ -1016,6 +1017,15 @@ export class App {
         notify: message => this.rootEl.showToast(message, 8000),
       });
     };
+  }
+
+  /** Enables Browser Routing on the home screen (desktop builds that ship the gateway). */
+  attachBrowserRouting(controller: BrowserRoutingController) {
+    (
+      this.rootEl.$.homeView as unknown as {
+        browserRouting: BrowserRoutingController | null;
+      }
+    ).browserRouting = controller;
   }
 
   private async connectProxyGridRegion() {
