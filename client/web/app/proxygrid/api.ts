@@ -25,7 +25,6 @@ export const PROXYGRID_REGIONS: ReadonlyArray<{region: string; label: string}> =
     {region: 'ap-northeast-1', label: 'Tokyo'},
     {region: 'ap-northeast-2', label: 'Seoul'},
     {region: 'us-east-1', label: 'Virginia'},
-    {region: 'eu-central-1', label: 'Frankfurt'},
   ];
 
 export interface VpnKeySummary {

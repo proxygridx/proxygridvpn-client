@@ -351,7 +351,7 @@ describe('ProxyGridAccount', () => {
 
   it('moves to the first live region when the saved one is not offered', async () => {
     const {session, account, prefs} = setup();
-    account.selectRegion('eu-central-1');
+    account.selectRegion('us-east-1');
     await session.signIn('a@b.c', 'pw');
     await account.refresh();
     expect(account.current.selectedRegion).toEqual('ap-northeast-1');
@@ -425,7 +425,7 @@ describe('ProxyGridAccount', () => {
 
   it('lists only active regions and moves off a region that has no node', async () => {
     const {session, account, api} = setup();
-    account.selectRegion('eu-central-1');
+    account.selectRegion('us-east-1');
     api.plans.and.resolveTo({
       plans: [],
       regions: [
@@ -454,9 +454,9 @@ describe('ProxyGridAccount', () => {
 
   it('remembers the selected region', () => {
     const {account, prefs} = setup();
-    account.selectRegion('eu-central-1');
-    expect(account.current.selectedRegion).toEqual('eu-central-1');
-    expect(prefs.getItem('proxygrid_region')).toEqual('eu-central-1');
+    account.selectRegion('us-east-1');
+    expect(account.current.selectedRegion).toEqual('us-east-1');
+    expect(prefs.getItem('proxygrid_region')).toEqual('us-east-1');
   });
 
   it('never sends My Own Server keys to the ProxyGrid API', async () => {
@@ -466,7 +466,7 @@ describe('ProxyGridAccount', () => {
     await session.signIn('a@b.c', 'pw');
     await account.refresh();
     await account.ensureRegionServer();
-    account.selectRegion('eu-central-1');
+    account.selectRegion('us-east-1');
     await account.signOut(async () => {});
     const allArgs = JSON.stringify([
       api.status.calls.allArgs(),
