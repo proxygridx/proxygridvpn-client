@@ -22,12 +22,7 @@
  * Exits are never invented.
  */
 
-import {
-  ActiveRegion,
-  LocationsResponse,
-  regionList,
-  VpnStatus,
-} from './api';
+import {ActiveRegion, LocationsResponse, regionList, VpnStatus} from './api';
 
 export interface CatalogExit {
   /** The backend exit id (node id), or null for the implicit exit of the fallback catalog. */
