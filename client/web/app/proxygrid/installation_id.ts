@@ -15,7 +15,7 @@
 /**
  * A random installation ID for Free-plan abuse prevention (contract: X-PG-Installation-Id).
  * It is a UUID v4 made from random bytes on first launch, kept in the OS protected storage,
- * sent only on POST /vpn/keys and POST /vpn/free/activate, and replaced when the user resets
+ * sent only on POST /vpn/keys, and replaced when the user resets
  * it. It is not derived from the hardware, the network or any other identifier.
  */
 

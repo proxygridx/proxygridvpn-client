@@ -539,13 +539,13 @@ describe('ProxyGridAccount Free-plan errors', () => {
     account.reportFailure(
       new ProxyGridApiError(
         403,
-        'Verify your phone number to activate the free 3 GB.',
-        'phone_verification_required',
-        'https://proxygrid.net/dashboard/vpn/activate'
+        'Verify your email to use the free plan.',
+        'email_verification_required',
+        'https://proxygrid.net/dashboard/vpn'
       )
     );
     expect(account.current.errorActionUrl).toEqual(
-      'https://proxygrid.net/dashboard/vpn/activate'
+      'https://proxygrid.net/dashboard/vpn'
     );
     await account.refresh();
     expect(api.status.calls.count()).toBeGreaterThan(before);
@@ -561,9 +561,7 @@ describe('ProxyGridAccount Free-plan errors', () => {
     await account.recheckVerification();
     expect(api.status.calls.count()).toEqual(n); // no free field: nothing to do
 
-    api.status.and.resolveTo(
-      status({free: {state: 'phone_required', phone_masked: null}})
-    );
+    api.status.and.resolveTo(status({free: {state: 'email_required'}}));
     await account.refresh();
     n = api.status.calls.count();
     await account.recheckVerification();

@@ -1005,7 +1005,9 @@ export class App {
     });
 
     // After the user verifies on the website, pick up the new Free-plan state.
-    window.addEventListener('focus', () => void account.recheckVerification());
+    window.addEventListener('focus', () => {
+      void account.recheckVerification();
+    });
 
     // Keep plan, usage and region health current while the app is in the foreground.
     account.start();

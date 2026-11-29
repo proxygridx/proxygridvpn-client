@@ -13,19 +13,21 @@
 // limitations under the License.
 
 /**
- * Free-plan activation (contract 3.2-3.5). The website does the verification; the app only
- * shows the state from GET /vpn/status, links to the activation page and re-reads the status.
+ * Free-plan protection (server contract: docs/vpn-free-activation.md in the ProxyGrid backend).
+ * The app only shows the state from GET /vpn/status, links to the server's action_url or the
+ * website's VPN page, and re-reads the status.
  * Nothing here enforces anything: the server decides.
  */
 
 import {FreeState, isProxyGridPage, VpnStatus} from './api';
 
-export const ACTIVATE_PAGE = 'https://proxygrid.net/dashboard/vpn/activate';
-
-/** The website activation page, in Vietnamese when the app runs in Vietnamese. */
-export function activateUrl(language: string | null | undefined): string {
+/**
+ * The website's VPN page, which shows the Free-plan notices (verify email, claimed, restricted),
+ * in Vietnamese when the app runs in Vietnamese. Used when the server sends no action_url.
+ */
+export function vpnPageUrl(language: string | null | undefined): string {
   const vi = /^vi(\b|[-_])/i.test(language ?? '');
-  return `https://proxygrid.net/${vi ? 'vi/' : ''}dashboard/vpn/activate?src=app`;
+  return `https://proxygrid.net/${vi ? 'vi/' : ''}dashboard/vpn`;
 }
 
 export interface FreeNotice {
@@ -35,7 +37,7 @@ export interface FreeNotice {
   message: string;
   buttonKey: string;
   button: string;
-  /** A ProxyGrid page the server named for this state, or null for the activation page. */
+  /** A ProxyGrid page the server named for this state, or null for the website's VPN page. */
   url: string | null;
 }
 

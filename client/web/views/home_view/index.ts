@@ -23,12 +23,9 @@ import {
   type ProxyGridAccountState,
 } from '../../app/proxygrid/account';
 import {formatBytes, regionLabel, regionList} from '../../app/proxygrid/api';
-<<<<<<< HEAD
 import type {BrowserRoutingController} from '../../app/proxygrid/browser_routing';
+import {freeNotice, vpnPageUrl} from '../../app/proxygrid/free_activation';
 import './browser_routing_panel';
-=======
-import {activateUrl, freeNotice} from '../../app/proxygrid/free_activation';
->>>>>>> 9de8c03c (feat(client): Free-plan activation state and installation ID)
 import {ServerConnectionState} from '../servers_view/server_connection_indicator';
 import type {ServerListItem} from '../servers_view/server_list_item';
 
@@ -63,14 +60,11 @@ export class HomeView extends LitElement {
   @property({type: Object}) account: ProxyGridAccountState | null = null;
   @property({type: String}) mode: HomeMode = 'proxygrid';
   @property({type: Boolean}) busy = false;
-<<<<<<< HEAD
   /** Desktop only: Browser Routing (managed browsers on ProxyGrid routes). */
   @property({attribute: false})
   browserRouting: BrowserRoutingController | null = null;
-=======
   /** The app's language code, for the website links (Vietnamese pages under /vi/). */
   @property({type: String}) language = 'en';
->>>>>>> 9de8c03c (feat(client): Free-plan activation state and installation ID)
 
   @state() private email = '';
   @state() private password = '';
@@ -494,9 +488,8 @@ export class HomeView extends LitElement {
     if (session.kind === 'signedOut') return this.renderSignIn();
     if (session.kind === 'challenge')
       return this.renderChallenge(session.challenge);
-<<<<<<< HEAD
-    return html`${this.renderConnect()} ${this.renderRegions()}
-    ${this.renderUsage()}
+    return html`${this.renderFreeNotice()} ${this.renderConnect()}
+    ${this.renderActionError()} ${this.renderRegions()} ${this.renderUsage()}
     ${this.browserRouting && this.account?.status
       ? html`<browser-routing-panel
           .controller=${this.browserRouting}
@@ -504,10 +497,6 @@ export class HomeView extends LitElement {
           .accountVersion=${this.account}
         ></browser-routing-panel>`
       : nothing}
-    ${this.renderAccountRow(session.email)}`;
-=======
-    return html`${this.renderFreeNotice()} ${this.renderConnect()}
-    ${this.renderActionError()} ${this.renderRegions()} ${this.renderUsage()}
     ${this.renderAccountRow(session.email)}`;
   }
 
@@ -519,7 +508,7 @@ export class HomeView extends LitElement {
       <span>${n.messageKey ? this.t(n.messageKey, n.message) : n.message}</span>
       <a
         class="action"
-        href=${n.url ?? activateUrl(this.language)}
+        href=${n.url ?? vpnPageUrl(this.language)}
         target="_blank"
         rel="noopener"
         >${this.t(n.buttonKey, n.button)}</a
@@ -540,7 +529,6 @@ export class HomeView extends LitElement {
           >`
         : nothing}
     </p>`;
->>>>>>> 9de8c03c (feat(client): Free-plan activation state and installation ID)
   }
 
   private renderSignIn() {

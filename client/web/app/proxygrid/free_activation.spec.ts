@@ -20,7 +20,7 @@ import {
   ProxyGridApiError,
   VpnStatus,
 } from './api';
-import {activateUrl, awaitingVerification, freeNotice} from './free_activation';
+import {awaitingVerification, freeNotice, vpnPageUrl} from './free_activation';
 import {
   INSTALLATION_ID_HEADER,
   INSTALLATION_ID_STORAGE_NAME,
@@ -116,7 +116,7 @@ describe('InstallationId', () => {
 });
 
 describe('installation ID header', () => {
-  it('is sent only on POST /vpn/keys and POST /vpn/free/activate', async () => {
+  it('is sent only on POST /vpn/keys', async () => {
     const {fn, calls} = mockBackend({
       'GET /vpn/status': {status: 200, body: statusWith()},
       'POST /vpn/keys': {
@@ -154,10 +154,10 @@ describe('installation ID header', () => {
 describe('Free-plan errors', () => {
   const cases: Array<[number, string]> = [
     [403, 'email_verification_required'],
-    [403, 'phone_verification_required'],
     [409, 'free_entitlement_claimed'],
     [403, 'account_restricted'],
     [403, 'route_limit_reached'],
+    [403, 'exit_choice_not_in_plan'],
     [403, 'some_future_code'],
   ];
   for (const [status, code] of cases) {
@@ -169,7 +169,7 @@ describe('Free-plan errors', () => {
             error: {
               code,
               message: `server says ${code}`,
-              action_url: 'https://proxygrid.net/dashboard/vpn/activate',
+              action_url: 'https://proxygrid.net/dashboard/vpn',
             },
           },
         },
@@ -183,9 +183,7 @@ describe('Free-plan errors', () => {
       expect(e!.status).toEqual(status);
       expect(e!.code).toEqual(code);
       expect(e!.message).toEqual(`server says ${code}`);
-      expect(e!.actionUrl).toEqual(
-        'https://proxygrid.net/dashboard/vpn/activate'
-      );
+      expect(e!.actionUrl).toEqual('https://proxygrid.net/dashboard/vpn');
     });
   }
 
@@ -270,13 +268,13 @@ describe('free.state', () => {
       statusWith({
         state: 'something_new',
         message: 'Confirm your email address.',
-        action_url: 'https://proxygrid.net/dashboard/vpn/activate?step=email',
+        action_url: 'https://proxygrid.net/dashboard/vpn?step=email',
       })
     );
     expect(withText?.messageKey).toBeNull();
     expect(withText?.message).toEqual('Confirm your email address.');
     expect(withText?.url).toEqual(
-      'https://proxygrid.net/dashboard/vpn/activate?step=email'
+      'https://proxygrid.net/dashboard/vpn?step=email'
     );
     const foreign = freeNotice(
       statusWith({state: 'something_new', action_url: 'https://evil.test/'})
@@ -299,18 +297,14 @@ describe('free.state', () => {
     );
   });
 
-  it('links to the activation page, in Vietnamese under /vi/', () => {
-    expect(activateUrl('en')).toEqual(
-      'https://proxygrid.net/dashboard/vpn/activate?src=app'
+  it('falls back to the website VPN page, in Vietnamese under /vi/', () => {
+    expect(vpnPageUrl('en')).toEqual('https://proxygrid.net/dashboard/vpn');
+    expect(vpnPageUrl('vi')).toEqual('https://proxygrid.net/vi/dashboard/vpn');
+    expect(vpnPageUrl('vi-VN')).toEqual(
+      'https://proxygrid.net/vi/dashboard/vpn'
     );
-    expect(activateUrl('vi')).toEqual(
-      'https://proxygrid.net/vi/dashboard/vpn/activate?src=app'
-    );
-    expect(activateUrl('vi-VN')).toEqual(
-      'https://proxygrid.net/vi/dashboard/vpn/activate?src=app'
-    );
-    expect(activateUrl(undefined)).toEqual(
-      'https://proxygrid.net/dashboard/vpn/activate?src=app'
+    expect(vpnPageUrl(undefined)).toEqual(
+      'https://proxygrid.net/dashboard/vpn'
     );
   });
 });

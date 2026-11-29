@@ -51,7 +51,6 @@ export interface ProxyGridAccountState {
 /** Errors that depend on the Free-plan state: the status is re-read after them. */
 const FREE_PLAN_CODES = new Set([
   'email_verification_required',
-  'phone_verification_required',
   'free_entitlement_claimed',
   'account_restricted',
 ]);

@@ -77,8 +77,6 @@ export type FreeState =
 
 export interface FreeStatus {
   state: FreeState | string;
-  phone_masked?: string | null;
-  activate_url?: string;
   /** Optional server text and link, used for states this build doesn't know. */
   message?: string;
   action_url?: string;
@@ -194,8 +192,8 @@ export class ProxyGridApiError extends Error {
 
 type FetchFn = typeof fetch;
 
-/** The only requests that carry the installation ID (contract 3.1). */
-const INSTALLATION_ID_PATHS = new Set(['/vpn/keys', '/vpn/free/activate']);
+/** The only request that carries the installation ID (Free plan protection contract). */
+const INSTALLATION_ID_PATHS = new Set(['/vpn/keys']);
 
 /** True for https pages on proxygrid.net (or a subdomain), the only action links the app opens. */
 export function isProxyGridPage(url: string): boolean {
@@ -230,7 +228,7 @@ export class ProxyGridApi {
     private readonly base: string = DEFAULT_API_BASE,
     private readonly fetchFn: FetchFn = (...args) => fetch(...args),
     private readonly timeoutMs = 15000,
-    /** The installation ID, sent only on the requests the contract names (see below). */
+    /** The installation ID, sent only on POST /vpn/keys (see INSTALLATION_ID_PATHS). */
     private readonly installationId?: () => string | null
   ) {}
 
