@@ -476,6 +476,9 @@ async function main() {
   const wanted = (process.env.BROWSERS ?? 'chrome,coccoc,edge,firefox').split(',').map(s => s.trim()).filter(Boolean);
   const plan = wanted.filter(id => all.some(b => b.id === id));
   for (const id of wanted) if (!plan.includes(id)) note(`browser not installed, not verified here: ${id}`);
+  for (const id of (process.env.REQUIRE_BROWSERS ?? '').split(',').filter(Boolean)) {
+    check(`required browser installed and detected: ${id}`, plan.includes(id), all.find(b => b.id === id)?.path ?? 'not found');
+  }
   while (plan.length < 4 && plan.includes('chrome')) plan.push('chrome');
   check('four browser routes are available', plan.length >= 4, plan.join(','));
 
