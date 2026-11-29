@@ -32,7 +32,11 @@ import {
 } from './browsers';
 import {GatewayClient, GatewayStatus} from './gateway_client';
 
-export type SessionStatus = GatewayStatus | 'exit_mismatch';
+/**
+ * starting: gateway up, exit not verified yet. connected: exit IP verified through this gateway.
+ * failed: the route was stopped (exit unreachable or verification failed); see `error`.
+ */
+export type SessionStatus = 'starting' | 'connected' | 'failed' | 'stopped';
 
 /** What the UI shows for one session. No access keys. */
 export interface SessionInfo {
@@ -48,6 +52,10 @@ export interface SessionInfo {
   expectedExitIp: string | null;
   mode: 'pinned' | 'auto' | 'legacy';
   status: SessionStatus;
+  /** True only after the measured exit IP matched the assigned exit through this gateway. */
+  verified: boolean;
+  /** Why the route failed, when status is failed. */
+  error: string | null;
   /** The measured public exit IP, once known. */
   exitIp: string | null;
   bytesUp: number;
@@ -63,6 +71,8 @@ export interface LaunchRequest {
   exitLabel?: string | null;
   expectedExitIp?: string | null;
   mode?: 'pinned' | 'auto' | 'legacy';
+  /** The assigned exit's IPv4: the only server address the gateway may dial. */
+  expectServer?: string | null;
   /** The session's access key (ss://, ssconf:// or provider config). Kept in memory only. */
   accessKey: string;
   startUrl?: string;
@@ -99,13 +109,23 @@ export class BrowserRoutingSessions extends EventEmitter {
     super();
     opts.gateway.on('status', (id: string, status: GatewayStatus) => {
       const s = this.sessions.get(id);
-      if (!s) return;
-      s.info.status = status;
-      this.changed();
+      if (!s || s.info.status === 'failed') return;
+      if (status === 'upstream_down' && s.info.status === 'connected') {
+        // The exit stopped answering: stop this route only (the browser stays blocked).
+        void this.failRoute(
+          id,
+          `The exit ${s.info.exitLabel ?? s.info.expectedExitIp ?? ''} stopped responding. This browser's traffic is blocked; restart the route or choose another exit.`
+        );
+      }
     });
     opts.gateway.on('exit', () => {
-      // The helper died: every route is gone. Mark sessions stopped; their browsers fail closed.
-      for (const s of this.sessions.values()) s.info.status = 'stopped';
+      // The helper died: every route is gone. Their browsers fail closed.
+      for (const s of this.sessions.values()) {
+        s.info.status = 'failed';
+        s.info.verified = false;
+        s.info.error =
+          'Browser Routing stopped unexpectedly. Restart the routes.';
+      }
       this.changed();
     });
   }
@@ -122,7 +142,22 @@ export class BrowserRoutingSessions extends EventEmitter {
     this.emit('change', this.list());
   }
 
-  /** Starts a gateway, launches the browser on it, then measures the exit IP. */
+  /** Stops a route's gateway and keeps it listed as failed, with the reason. */
+  private async failRoute(id: string, error: string) {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    s.info.status = 'failed';
+    s.info.verified = false;
+    s.info.error = error;
+    this.changed();
+    try {
+      await this.opts.gateway.stop(id);
+    } catch {
+      // Already stopped.
+    }
+  }
+
+  /** Starts a gateway, measures and verifies the exit IP, then launches the browser on it. */
   async launch(req: LaunchRequest): Promise<SessionInfo> {
     const browser = this.browsers().find(b => b.id === req.browserId);
     if (!browser)
@@ -131,7 +166,11 @@ export class BrowserRoutingSessions extends EventEmitter {
     const profileDir = path.join(this.opts.profilesDir, id);
     const gw = this.opts.gateway;
 
-    const port = await gw.start(id, req.accessKey);
+    const port = await gw.start(
+      id,
+      req.accessKey,
+      req.expectServer ?? undefined
+    );
     const info: SessionInfo = {
       id,
       browserId: browser.id,
@@ -143,6 +182,8 @@ export class BrowserRoutingSessions extends EventEmitter {
       expectedExitIp: req.expectedExitIp ?? null,
       mode: req.mode ?? 'legacy',
       status: 'starting',
+      verified: false,
+      error: null,
       exitIp: null,
       bytesUp: 0,
       bytesDown: 0,
@@ -166,10 +207,11 @@ export class BrowserRoutingSessions extends EventEmitter {
       const got = info.exitIp;
       await this.stop(id);
       throw new Error(
-        `Exit IP mismatch: the server assigned ${info.expectedExitIp}, but traffic left from ${got}. The browser was not started.`
+        `Exit verification failed: the assigned exit is ${info.expectedExitIp}, but traffic left from ${got}. The browser was not started.`
       );
     }
     info.status = 'connected';
+    info.verified = true;
     this.changed();
 
     try {
@@ -216,15 +258,25 @@ export class BrowserRoutingSessions extends EventEmitter {
   async checkExit(id: string): Promise<SessionInfo> {
     const s = this.sessions.get(id);
     if (!s) throw new Error('No such session.');
+    if (s.info.status === 'failed') return {...s.info};
     try {
       s.info.exitIp = await this.opts.gateway.exitIp(id, this.opts.exitIpUrl);
-      s.info.status =
-        s.info.expectedExitIp && s.info.exitIp !== s.info.expectedExitIp
-          ? 'exit_mismatch'
-          : 'connected';
-    } catch {
-      s.info.status = 'upstream_down';
+    } catch (e) {
+      await this.failRoute(
+        id,
+        `The exit could not be reached: ${errorText(e)}`
+      );
+      return {...s.info};
     }
+    if (s.info.expectedExitIp && s.info.exitIp !== s.info.expectedExitIp) {
+      await this.failRoute(
+        id,
+        `Exit verification failed: the assigned exit is ${s.info.expectedExitIp}, but traffic left from ${s.info.exitIp}.`
+      );
+      return {...s.info};
+    }
+    s.info.status = 'connected';
+    s.info.verified = true;
     this.changed();
     return {...s.info};
   }
@@ -238,10 +290,6 @@ export class BrowserRoutingSessions extends EventEmitter {
       if (!s) continue;
       s.info.bytesUp = st.bytesUp;
       s.info.bytesDown = st.bytesDown;
-      // A measured mismatch stays visible until the next successful check.
-      if (s.info.status !== 'exit_mismatch' || st.status !== 'connected') {
-        s.info.status = st.status;
-      }
     }
     return this.list();
   }

@@ -25,6 +25,8 @@ on:
       - 'client/go/outline/cmd/pg-gateway/**'
       - 'client/go/outline/cmd/ss-test-server/**'
       - 'client/electron/browser_routing/**'
+      - 'client/web/app/proxygrid/browser_routing.ts'
+      - 'client/web/app/proxygrid/exits.ts'
       - 'go.mod'
       - 'go.sum'
   push:
@@ -84,17 +86,21 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
-          npx tsc --outDir "$RUNNER_TEMP/br" --module commonjs --moduleResolution node \
-            --target es2022 --esModuleInterop --skipLibCheck --types node \
+          # The session manager and launcher (Electron side) and the country-lock controller
+          # (renderer side), compiled for Node so the test drives the app's real logic.
+          npx tsc --outDir "$RUNNER_TEMP/br" --rootDir client --module commonjs \
+            --moduleResolution node --target es2022 --lib es2022,dom --esModuleInterop \
+            --skipLibCheck --types node \
             client/electron/browser_routing/browsers.ts \
             client/electron/browser_routing/gateway_client.ts \
-            client/electron/browser_routing/sessions.ts
+            client/electron/browser_routing/sessions.ts \
+            client/web/app/proxygrid/browser_routing.ts
           echo "BR_JS=$RUNNER_TEMP/br" >> "$GITHUB_ENV"
 
       # macOS routes only 127.0.0.1 on lo0 by default; the simulated exits need their addresses.
       - name: Add loopback exit addresses (macOS)
         if: runner.os == 'macOS'
-        run: for i in 11 12 13 14 15; do sudo ifconfig lo0 alias 127.0.0.$i up; done
+        run: for i in 11 12 13 21 22; do sudo ifconfig lo0 alias 127.0.0.$i up; done
 
       - name: Browser versions
         shell: bash

@@ -16,8 +16,8 @@ import {LocationsResponse} from './api';
 import {
   catalogFromLocations,
   catalogFromRegions,
-  ChoiceError,
-  resolveChoice,
+  countryExits,
+  pickExit,
 } from './exits';
 
 /** Pools API v1 data: Seoul with three exits (one down), and the US with three locations. */
@@ -171,92 +171,46 @@ describe('catalogFromRegions (fallback before /vpn/locations exists)', () => {
   });
 });
 
-describe('resolveChoice', () => {
+describe('country lock helpers', () => {
   const pools = catalogFromLocations(POOLS);
 
-  it('pins a specific exit', () => {
-    expect(
-      resolveChoice(pools, {
-        country: 'KR',
-        location: 'ap-northeast-2',
-        exitId: 'sel3',
-      })
-    ).toEqual(
-      jasmine.objectContaining({
-        kind: 'selector',
-        selector: {exit_id: 'sel3'},
-        location: 'ap-northeast-2',
-      })
-    );
+  it("lists only the selected country's exits, across its locations", () => {
+    expect(countryExits(pools, 'KR').map(e => e.key)).toEqual([
+      'sel1',
+      'sel2',
+      'sel3',
+    ]);
+    expect(countryExits(pools, 'US').map(e => [e.key, e.location])).toEqual([
+      ['iad1', 'us-east-1'],
+      ['cmh1', 'us-east-2'],
+      ['pdx1', 'us-west-2'],
+    ]);
+    expect(countryExits(pools, 'JP')).toEqual([]);
   });
 
-  it('uses Auto in the location, or in the only location of a country', () => {
-    expect(
-      resolveChoice(pools, {
-        country: 'KR',
-        location: 'ap-northeast-2',
-        exitId: null,
-      })
-    ).toEqual(
-      jasmine.objectContaining({selector: {location: 'ap-northeast-2'}})
-    );
-    expect(
-      resolveChoice(pools, {country: 'KR', location: null, exitId: null})
-    ).toEqual(
-      jasmine.objectContaining({selector: {location: 'ap-northeast-2'}})
-    );
+  it('assigns distinct healthy exits first, then shares fairly, never an unhealthy one', () => {
+    const exits = countryExits(pools, 'KR'); // sel2 is unavailable
+    const counts = new Map<string, number>();
+    const picked: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const e = pickExit(exits, counts)!;
+      picked.push(e.key);
+      counts.set(e.key, (counts.get(e.key) ?? 0) + 1);
+    }
+    expect(picked).toEqual(['sel1', 'sel3', 'sel1', 'sel3', 'sel1']);
   });
 
-  it('uses country Auto across several locations', () => {
-    expect(
-      resolveChoice(pools, {country: 'US', location: null, exitId: null})
-    ).toEqual(
-      jasmine.objectContaining({
-        selector: {country: 'US'},
-        label: 'United States · Auto',
-      })
-    );
-    expect(
-      resolveChoice(pools, {country: 'US', location: 'us-west-2', exitId: null})
-    ).toEqual(jasmine.objectContaining({selector: {location: 'us-west-2'}}));
+  it('returns null when no healthy exit is left (no other country, no direct)', () => {
+    const exits = countryExits(pools, 'KR');
+    expect(pickExit(exits, new Map(), new Set(['sel1', 'sel3']))).toBeNull();
   });
 
-  it('fails closed instead of substituting another exit', () => {
-    expect(() =>
-      resolveChoice(pools, {
-        country: 'KR',
-        location: 'ap-northeast-2',
-        exitId: 'sel2',
-      })
-    ).toThrowMatching(
-      e => e instanceof ChoiceError && /unavailable right now/.test(e.message)
-    );
-    expect(() =>
-      resolveChoice(pools, {
-        country: 'KR',
-        location: 'ap-northeast-2',
-        exitId: 'gone',
-      })
-    ).toThrowMatching(e => e instanceof ChoiceError);
-    expect(() =>
-      resolveChoice(pools, {country: 'US', location: 'us-east-2', exitId: null})
-    ).toThrowMatching(e => e instanceof ChoiceError);
-    expect(() =>
-      resolveChoice(pools, {country: 'DE', location: null, exitId: null})
-    ).toThrowMatching(e => e instanceof ChoiceError);
-  });
-
-  it('uses the legacy region key in the fallback catalog', () => {
+  it('keys the implicit exits of the fallback catalog by region', () => {
     const fallback = catalogFromRegions(null, [
       {region: 'ap-northeast-2', label: 'Seoul'},
     ]);
-    expect(
-      resolveChoice(fallback, {country: 'KR', location: null, exitId: null})
-    ).toEqual(
-      jasmine.objectContaining({
-        kind: 'legacy-region',
-        region: 'ap-northeast-2',
-      })
-    );
+    expect(countryExits(fallback, 'KR').map(e => e.key)).toEqual([
+      'region:ap-northeast-2',
+    ]);
   });
 });

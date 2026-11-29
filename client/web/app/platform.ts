@@ -54,53 +54,12 @@ export interface DesktopIntegration {
   /** Why a request to ProxyGrid sign-in or the API failed, or null if it now works. */
   diagnoseConnection(url: string): Promise<string | null>;
   /** Browser Routing (managed browsers on their own gateways). Undefined where unsupported. */
-  browserRouting?: BrowserRoutingBackend;
+  browserRouting?: import('./proxygrid/routing_types').BrowserRoutingBackend;
 }
 
-export interface RoutingBrowser {
-  id: string;
-  name: string;
-  kind: 'chromium' | 'firefox';
-}
-
-export type RoutingSessionStatus =
-  | 'starting'
-  | 'connected'
-  | 'upstream_down'
-  | 'exit_mismatch'
-  | 'stopped';
-
-export interface RoutingSession {
-  id: string;
-  browserId: string;
-  browserName: string;
-  region: string;
-  regionLabel: string;
-  exitId: string | null;
-  exitLabel: string | null;
-  /** The exit IPv4 the server reported for the key; the measured exitIp must match it. */
-  expectedExitIp: string | null;
-  mode: 'pinned' | 'auto' | 'legacy';
-  status: RoutingSessionStatus;
-  exitIp: string | null;
-  bytesUp: number;
-  bytesDown: number;
-  startedAt: number;
-}
-
-export interface BrowserRoutingBackend {
-  browsers(): Promise<RoutingBrowser[]>;
-  launch(req: {
-    browserId: string;
-    region: string;
-    regionLabel: string;
-    exitId: string | null;
-    exitLabel: string | null;
-    expectedExitIp: string | null;
-    mode: 'pinned' | 'auto' | 'legacy';
-    accessKey: string;
-  }): Promise<RoutingSession>;
-  list(): Promise<RoutingSession[]>;
-  checkExit(id: string): Promise<RoutingSession>;
-  stop(id: string): Promise<void>;
-}
+export type {
+  BrowserRoutingBackend,
+  RoutingBrowser,
+  RoutingSession,
+  RoutingSessionStatus,
+} from './proxygrid/routing_types';

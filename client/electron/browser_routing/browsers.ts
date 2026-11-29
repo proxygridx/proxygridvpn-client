@@ -31,12 +31,14 @@ import * as path from 'node:path';
 export type BrowserKind = 'chromium' | 'firefox';
 
 export interface BrowserInfo {
-  /** Stable id: chrome, edge, brave, chromium, vivaldi, firefox. */
+  /** Stable id: chrome, coccoc, edge, brave, chromium, vivaldi, firefox, or custom-<n>. */
   id: string;
   name: string;
   kind: BrowserKind;
   /** Absolute path of the browser executable. */
   path: string;
+  /** Added by the user (chosen executable). */
+  custom?: boolean;
 }
 
 interface Candidate {
@@ -62,6 +64,23 @@ const CANDIDATES: Candidate[] = [
     winAppPath: 'chrome.exe',
     mac: ['Google Chrome.app/Contents/MacOS/Google Chrome'],
     linux: ['google-chrome', 'google-chrome-stable'],
+  },
+  {
+    // Cốc Cốc (Chromium based). Windows installs per user or per machine as
+    // ...\CocCoc\Browser\Application\browser.exe; macOS as CocCoc.app.
+    id: 'coccoc',
+    name: 'Cốc Cốc',
+    kind: 'chromium',
+    win: [
+      '%LocalAppData%\\CocCoc\\Browser\\Application\\browser.exe',
+      '%ProgramFiles%\\CocCoc\\Browser\\Application\\browser.exe',
+      '%ProgramFiles(x86)%\\CocCoc\\Browser\\Application\\browser.exe',
+    ],
+    mac: [
+      'CocCoc.app/Contents/MacOS/CocCoc',
+      'Cốc Cốc.app/Contents/MacOS/CocCoc',
+    ],
+    linux: ['coccoc-browser', 'coccoc'],
   },
   {
     id: 'edge',
@@ -215,9 +234,51 @@ export function detectBrowsers(
         if (exe) break;
       }
     }
+    if (!exe && platform === 'darwin' && c.id === 'coccoc')
+      exe = findMacApp(/c[oố]c\s*c[oố]c/i);
     if (exe) found.push({id: c.id, name: c.name, kind: c.kind, path: exe});
   }
   return found;
+}
+
+/** Finds an app bundle in /Applications whose name matches, and returns its executable. */
+function findMacApp(name: RegExp): string | null {
+  for (const root of [
+    '/Applications',
+    path.join(os.homedir(), 'Applications'),
+  ]) {
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(root);
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.endsWith('.app') || !name.test(e.normalize('NFC'))) continue;
+      try {
+        const plist = fs.readFileSync(
+          path.join(root, e, 'Contents', 'Info.plist'),
+          'utf8'
+        );
+        const m =
+          /<key>CFBundleExecutable<\/key>\s*<string>([^<]+)<\/string>/.exec(
+            plist
+          );
+        const exe = m && path.join(root, e, 'Contents', 'MacOS', m[1]);
+        if (exe && isExecutable(exe)) return exe;
+      } catch {
+        // Binary plist or unreadable: skip.
+      }
+    }
+  }
+  return null;
+}
+
+/** The kind of a browser executable the user chose (Firefox family or Chromium family). */
+export function kindOfExecutable(file: string): BrowserKind {
+  return /firefox|librewolf|waterfox|floorp/i.test(path.basename(file))
+    ? 'firefox'
+    : 'chromium';
 }
 
 /** Options for a managed launch. */

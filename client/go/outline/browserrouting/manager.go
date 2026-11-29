@@ -37,6 +37,8 @@ type Request struct {
 	AccessKey string `json:"accessKey,omitempty"`
 	PID       int    `json:"pid,omitempty"`
 	URL       string `json:"url,omitempty"`
+	// ExpectServer is the assigned exit's IPv4: the only server address the session may dial.
+	ExpectServer string `json:"expectServer,omitempty"`
 }
 
 // Response answers a Request with the same ID.
@@ -184,7 +186,7 @@ func (m *Manager) do(req Request) (any, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		up, err := NewUpstreamDialer(ctx, req.AccessKey, base)
+		up, err := NewUpstreamDialer(ctx, req.AccessKey, base, req.ExpectServer)
 		if err != nil {
 			return nil, err
 		}

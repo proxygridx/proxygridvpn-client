@@ -14,10 +14,12 @@
 
 /** Browser Routing methods for the renderer (outline-ipc-invoke-method). */
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import {app} from 'electron';
+import {app, BrowserWindow, dialog} from 'electron';
 
+import {BrowserInfo, detectBrowsers, kindOfExecutable} from './browsers';
 import {GatewayClient} from './gateway_client';
 import {BrowserRoutingSessions} from './sessions';
 import {pathToEmbeddedGatewayBinary} from '../app_paths';
@@ -25,11 +27,95 @@ import {pathToEmbeddedGatewayBinary} from '../app_paths';
 let sessions: BrowserRoutingSessions | null = null;
 let gateway: GatewayClient | null = null;
 
+function customBrowsersFile(): string {
+  return path.join(app.getPath('userData'), 'browser-routing', 'browsers.json');
+}
+
+/** Browsers the user added by choosing an executable (still present on disk). */
+function customBrowsers(): BrowserInfo[] {
+  try {
+    const list = JSON.parse(fs.readFileSync(customBrowsersFile(), 'utf8'));
+    return (Array.isArray(list) ? list : []).filter(
+      (b: BrowserInfo) =>
+        b &&
+        typeof b.path === 'string' &&
+        /^custom-\d+$/.test(b.id) &&
+        fs.existsSync(b.path)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function allBrowsers(): BrowserInfo[] {
+  const detected = detectBrowsers();
+  const custom = customBrowsers().filter(
+    c => !detected.some(d => d.path === c.path)
+  );
+  return [...detected, ...custom.map(c => ({...c, custom: true}))];
+}
+
+async function addBrowser(): Promise<BrowserInfo | null> {
+  const win = BrowserWindow.getFocusedWindow();
+  const opts: Electron.OpenDialogOptions = {
+    title: 'Choose a browser',
+    properties: ['openFile'],
+    defaultPath:
+      process.platform === 'darwin'
+        ? '/Applications'
+        : process.platform === 'win32'
+          ? process.env.ProgramFiles
+          : '/usr/bin',
+    filters:
+      process.platform === 'win32'
+        ? [{name: 'Programs', extensions: ['exe']}]
+        : [],
+  };
+  const r = win
+    ? await dialog.showOpenDialog(win, opts)
+    : await dialog.showOpenDialog(opts);
+  if (r.canceled || !r.filePaths[0]) return null;
+  let file = r.filePaths[0];
+  // A macOS .app bundle: use its executable.
+  if (file.endsWith('.app')) {
+    const plist = fs.readFileSync(
+      path.join(file, 'Contents', 'Info.plist'),
+      'utf8'
+    );
+    const m = /<key>CFBundleExecutable<\/key>\s*<string>([^<]+)<\/string>/.exec(
+      plist
+    );
+    if (!m) throw new Error('That app has no executable.');
+    file = path.join(file, 'Contents', 'MacOS', m[1]);
+  }
+  if (!fs.statSync(file).isFile()) throw new Error('Choose a browser program.');
+  const existing = allBrowsers().find(b => b.path === file);
+  if (existing) return existing;
+  const list = customBrowsers();
+  const n =
+    list.reduce((m, b) => Math.max(m, Number(b.id.slice(7)) || 0), 0) + 1;
+  const name = path.basename(file).replace(/\.exe$/i, '');
+  const added: BrowserInfo = {
+    id: `custom-${n}`,
+    name,
+    kind: kindOfExecutable(file),
+    path: file,
+    custom: true,
+  };
+  fs.mkdirSync(path.dirname(customBrowsersFile()), {recursive: true});
+  fs.writeFileSync(
+    customBrowsersFile(),
+    JSON.stringify([...list, added], null, 2)
+  );
+  return added;
+}
+
 function manager(): BrowserRoutingSessions {
   if (!sessions) {
     gateway = new GatewayClient(pathToEmbeddedGatewayBinary());
     sessions = new BrowserRoutingSessions({
       gateway,
+      browsers: allBrowsers,
       profilesDir: path.join(
         app.getPath('userData'),
         'browser-routing',
@@ -60,7 +146,12 @@ export async function handleBrowserRoutingMethod(
       return JSON.stringify({
         browsers: manager()
           .browsers()
-          .map(b => ({id: b.id, name: b.name, kind: b.kind})),
+          .map(b => ({
+            id: b.id,
+            name: b.name,
+            kind: b.kind,
+            custom: !!b.custom,
+          })),
       });
 
     case 'BrowserRoutingLaunch': {
@@ -97,6 +188,15 @@ export async function handleBrowserRoutingMethod(
         accessKey,
       });
       return JSON.stringify({session});
+    }
+
+    case 'BrowserRoutingAddBrowser': {
+      const b = await addBrowser();
+      return JSON.stringify({
+        browser: b
+          ? {id: b.id, name: b.name, kind: b.kind, custom: true}
+          : null,
+      });
     }
 
     case 'BrowserRoutingList':

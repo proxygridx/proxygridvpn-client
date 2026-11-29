@@ -16,7 +16,7 @@ import {Localizer} from '@outline/infrastructure/i18n';
 import {css, html, LitElement, nothing} from 'lit';
 import {customElement, property, state} from 'lit/decorators.js';
 
-import type {RoutingSession} from '../../app/platform';
+import type {ProxyGridAccountState} from '../../app/proxygrid/account';
 import {formatBytes} from '../../app/proxygrid/api';
 import {
   BrowserRoutingController,
@@ -25,39 +25,51 @@ import {
   RoutingBrowserChoice,
 } from '../../app/proxygrid/browser_routing';
 import {userMessage} from '../../app/proxygrid/errors';
-import type {
-  CatalogCountry,
-  CatalogLocation,
-  RoutingChoice,
-} from '../../app/proxygrid/exits';
+import type {RoutingSession} from '../../app/proxygrid/routing_types';
 
 const POLL_MS = 3000;
 const CATALOG_MS = 60_000;
 const AUTO = '';
+const PREF_COUNTRY = 'proxygrid_routing_country';
+
+function readPref(name: string): string | null {
+  try {
+    return window.localStorage.getItem(name);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(name: string, value: string) {
+  try {
+    window.localStorage.setItem(name, value);
+  } catch {
+    // Not persisted; the choice still applies for this run.
+  }
+}
 
 /**
- * Browser Routing: pick a browser, then a country, a location (or Auto) and an exit (or Auto),
- * and launch a new, separate browser session whose traffic goes through that ProxyGrid VPN exit.
- * Running sessions keep their exit (sticky) and show their measured exit IP and status.
+ * Browser Routing with a strict country lock: one selected country, and every managed browser
+ * gets an exit in that country only (distinct exits while enough exist). Shows the country's
+ * exits, the routes with their verified exit IPs, and per-route controls.
  */
 @customElement('browser-routing-panel')
 export class BrowserRoutingPanel extends LitElement {
   @property({attribute: false}) controller: BrowserRoutingController | null =
     null;
   @property({type: Object}) localize: Localizer = (k: string) => k;
-  /** Changes when the account refreshes, so the fallback catalog follows it. */
-  @property({attribute: false}) accountVersion: unknown = null;
+  /** The account state (for the shared data allowance and the region fallback). */
+  @property({attribute: false}) accountVersion: ProxyGridAccountState | null =
+    null;
 
   @state() private browsers: RoutingBrowserChoice[] = [];
   @state() private sessions: RoutingSession[] = [];
-  @state() private browserId = '';
-  @state() private country = '';
-  @state() private location = AUTO;
-  @state() private exitId = AUTO;
+  @state() private selected = new Set<string>();
+  @state() private exitFor = new Map<string, string>();
   @state() private busy = false;
   @state() private error = '';
-  @state() private notice = '';
-  @state() private catalogTick = 0;
+  @state() private notices: string[] = [];
+  @state() private tick = 0;
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private catalogTimer: ReturnType<typeof setInterval> | null = null;
@@ -186,6 +198,61 @@ export class BrowserRoutingPanel extends LitElement {
     .error {
       color: #b91c1c;
     }
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .exits {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .exit {
+      font-size: 0.8125rem;
+      padding: 4px 8px;
+      border-radius: var(--grid-radius-md);
+      border: var(--outline-hairline);
+    }
+    .exit.down {
+      opacity: 0.55;
+      text-decoration: line-through;
+    }
+    .browser-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 8px;
+      align-items: center;
+      font-size: 0.875rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8125rem;
+    }
+    th,
+    td {
+      text-align: start;
+      padding: 6px 4px;
+      border-bottom: var(--outline-hairline);
+      vertical-align: top;
+    }
+    th {
+      color: var(--outline-label-color);
+      font-weight: 600;
+    }
+    .switch {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      flex-direction: row;
+    }
+    .note {
+      font-size: 0.75rem;
+    }
   `;
 
   connectedCallback() {
@@ -212,19 +279,31 @@ export class BrowserRoutingPanel extends LitElement {
   }
 
   private async load() {
-    if (!this.controller) return;
+    const c = this.controller;
+    if (!c) return;
     try {
-      this.browsers = await this.controller.browsers();
-      if (!this.browserId) {
-        this.browserId =
-          this.browsers.find(b => b.id !== PROXYGRID_BROWSER_ID)?.id ??
-          this.browsers[0]?.id ??
-          '';
+      this.browsers = await c.browsers();
+      if (!this.selected.size) {
+        this.selected = new Set(
+          this.browsers
+            .filter(b => b.id !== PROXYGRID_BROWSER_ID)
+            .map(b => b.id)
+        );
       }
     } catch (e) {
       this.error = userMessage(e);
     }
-    await Promise.all([this.loadCatalog(), this.refresh()]);
+    await this.loadCatalog();
+    if (!c.country) {
+      const saved = readPref(PREF_COUNTRY);
+      const countries = c.catalogNow.countries;
+      const pick =
+        countries.find(x => x.country === saved) ??
+        countries.find(x => x.available) ??
+        countries[0];
+      if (pick) await c.setCountry(pick.country);
+    }
+    await this.refresh();
   }
 
   private async loadCatalog() {
@@ -233,69 +312,28 @@ export class BrowserRoutingPanel extends LitElement {
     } catch {
       // Keep the last catalog (or the region fallback).
     }
-    this.catalogTick++;
+    this.tick++;
   }
 
   private async refresh() {
-    if (!this.controller) return;
+    const c = this.controller;
+    if (!c) return;
     try {
-      this.sessions = await this.controller.list();
+      this.sessions = await c.list();
+      const moved = await c.handleFailures(this.sessions);
+      if (moved.length) {
+        this.notices = [...this.notices, ...moved];
+        this.sessions = await c.list();
+      }
     } catch {
       // Keep the last list; the next poll retries.
-    }
-  }
-
-  private get countries(): CatalogCountry[] {
-    return this.controller?.catalogNow.countries ?? [];
-  }
-
-  private selectedCountry(): CatalogCountry | undefined {
-    return (
-      this.countries.find(c => c.country === this.country) ??
-      this.countries.find(c => c.available) ??
-      this.countries[0]
-    );
-  }
-
-  /** The location whose exits are offered: the chosen one, or the only one. */
-  private exitLocation(country?: CatalogCountry): CatalogLocation | undefined {
-    if (!country) return undefined;
-    if (this.location) {
-      return country.locations.find(l => l.location === this.location);
-    }
-    return country.locations.length === 1 ? country.locations[0] : undefined;
-  }
-
-  private choice(): RoutingChoice | null {
-    const country = this.selectedCountry();
-    if (!country) return null;
-    return {
-      country: country.country,
-      location: this.location || null,
-      exitId: this.exitId || null,
-    };
-  }
-
-  private showResult(r: LaunchResult) {
-    if (r.kind === 'handed-off') {
-      this.notice = this.t(
-        'proxygridvpn-routing-handed-off',
-        'ProxyGrid Browser is opening a profile on its own VPN route.'
-      );
-    } else if (r.kind === 'browser-not-installed') {
-      this.error = this.t(
-        'proxygridvpn-routing-no-pgb',
-        'ProxyGrid Browser is not installed.'
-      );
-    } else if (r.notice) {
-      this.notice = r.notice;
     }
   }
 
   private async run(fn: () => Promise<void>) {
     this.busy = true;
     this.error = '';
-    this.notice = '';
+    this.notices = [];
     try {
       await fn();
     } catch (e) {
@@ -307,267 +345,416 @@ export class BrowserRoutingPanel extends LitElement {
     }
   }
 
-  private launch() {
-    const choice = this.choice();
-    if (!this.controller || !choice || !this.browserId) return;
-    return this.run(async () => {
-      this.showResult(await this.controller!.launch(this.browserId, choice));
-    });
-  }
-
-  private switchTo(id: string) {
-    const choice = this.choice();
-    if (!this.controller || !choice) return;
-    return this.run(async () => {
-      this.showResult(await this.controller!.switchSession(id, choice));
-    });
-  }
-
-  private stop(id: string) {
-    return this.run(async () => {
-      await this.controller?.stop(id);
-    });
-  }
-
-  private checkExit(id: string) {
-    return this.run(async () => {
-      await this.controller?.checkExit(id);
-    });
-  }
-
-  private renderLocationPicker(country: CatalogCountry) {
-    if (country.locations.length === 1) {
-      return html`<label>
-        ${this.t('proxygridvpn-routing-location', 'Location')}
-        <span class="fixed-exit">${country.locations[0].label}</span>
-      </label>`;
+  private noteResults(results: LaunchResult[], errors: string[] = []) {
+    const out: string[] = [];
+    for (const r of results) {
+      if (r.kind === 'session' && r.notice) out.push(r.notice);
+      if (r.kind === 'handed-off') {
+        out.push(
+          this.t(
+            'proxygridvpn-routing-handed-off',
+            `ProxyGrid Browser is opening a profile on ${r.handoff.exitLabel} (its own VPN route).`
+          )
+        );
+      }
+      if (r.kind === 'browser-not-installed') {
+        out.push(
+          this.t(
+            'proxygridvpn-routing-no-pgb',
+            'ProxyGrid Browser is not installed.'
+          )
+        );
+      }
     }
-    return html`<label>
-      ${this.t('proxygridvpn-routing-location', 'Location')}
-      <select
-        @change=${(e: Event) => {
-          this.location = (e.target as HTMLSelectElement).value;
-          // Another location has its own exits: back to Auto.
-          this.exitId = AUTO;
-        }}
-      >
-        <option value=${AUTO} ?selected=${!this.location}>
-          ${country.label}: ${this.t('proxygridvpn-routing-auto', 'Auto')}
-        </option>
-        ${country.locations.map(
-          l =>
-            html`<option
-              value=${l.location}
-              ?selected=${l.location === this.location}
-              ?disabled=${!l.available}
-            >
-              ${l.label}${l.available
-                ? ''
-                : ` (${this.t('proxygridvpn-routing-unavailable', 'unavailable')})`}
-            </option>`
-        )}
-      </select>
-    </label>`;
+    this.notices = [...this.notices, ...out];
+    if (errors.length) this.error = errors.join('\n');
   }
 
-  private renderExitPicker(location: CatalogLocation | undefined) {
-    if (!location) {
-      return html`<label>
-        ${this.t('proxygridvpn-routing-exit', 'Exit IP')}
-        <span class="fixed-exit"
-          >${this.t(
-            'proxygridvpn-routing-exit-auto',
-            'Auto (the server picks a healthy exit)'
-          )}</span
-        >
-      </label>`;
+  private changeCountry(country: string) {
+    const c = this.controller;
+    if (!c || country === c.country) return;
+    const running = this.sessions.filter(s => s.status !== 'stopped').length;
+    const label =
+      c.catalogNow.countries.find(x => x.country === country)?.label ?? country;
+    if (
+      running &&
+      !window.confirm(
+        this.t(
+          'proxygridvpn-routing-country-confirm',
+          `Changing the country stops all ${running} browser routes (their pages stop loading) and starts them again in ${label}. Continue?`
+        )
+      )
+    ) {
+      this.tick++;
+      return;
     }
-    if (location.exits.length === 1) {
-      // One exit: show it, never a made-up choice.
-      const only = location.exits[0];
-      return html`<label>
-        ${this.t('proxygridvpn-routing-exit', 'Exit IP')}
-        <span class="fixed-exit"
-          >${only.ipv4
-            ? `${only.label} · ${only.ipv4}`
-            : this.t(
-                'proxygridvpn-routing-exit-after',
-                "This location's server (IP shown after launch)"
-              )}</span
-        >
-      </label>`;
-    }
-    return html`<label>
-      ${this.t('proxygridvpn-routing-exit', 'Exit IP')}
-      <select
-        @change=${(e: Event) =>
-          (this.exitId = (e.target as HTMLSelectElement).value)}
-      >
-        <option value=${AUTO} ?selected=${!this.exitId}>
-          ${this.t('proxygridvpn-routing-auto-least', 'Auto (least busy)')}
-        </option>
-        ${location.exits.map(
-          e =>
-            html`<option
-              value=${e.id ?? ''}
-              ?selected=${e.id === this.exitId}
-              ?disabled=${!e.available}
-            >
-              ${e.label}${e.ipv4 ? ` · ${e.ipv4}` : ''}${e.available
-                ? e.load
-                  ? ` · ${e.load}`
-                  : ''
-                : ` (${this.t('proxygridvpn-routing-unavailable', 'unavailable')})`}
-            </option>`
-        )}
-      </select>
-    </label>`;
+    return this.run(async () => {
+      writePref(PREF_COUNTRY, country);
+      this.exitFor = new Map();
+      const r = await c.setCountry(country);
+      if (r.stopped) {
+        this.notices = [
+          `All ${r.stopped} browser routes were stopped and reassigned in ${label}.`,
+        ];
+      }
+      this.noteResults(r.results, r.errors);
+    });
+  }
+
+  private autoAssign() {
+    const c = this.controller;
+    if (!c) return;
+    return this.run(async () => {
+      const running = new Set(
+        this.sessions.filter(s => s.status !== 'failed').map(s => s.browserId)
+      );
+      const ids = this.browsers
+        .map(b => b.id)
+        .filter(id => this.selected.has(id) && !running.has(id));
+      const results: LaunchResult[] = [];
+      const errors: string[] = [];
+      for (const id of ids) {
+        const manual = this.exitFor.get(id) || null;
+        try {
+          results.push(await c.launch(id, manual));
+        } catch (e) {
+          const name = this.browsers.find(b => b.id === id)?.name ?? id;
+          errors.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (!ids.length) {
+        this.notices = [
+          this.t(
+            'proxygridvpn-routing-nothing',
+            'Every selected browser already has a route.'
+          ),
+        ];
+      }
+      this.noteResults(results, errors);
+    });
+  }
+
+  private turnOff() {
+    return this.run(async () => {
+      await this.controller?.stopAll();
+      this.notices = [
+        this.t('proxygridvpn-routing-off', 'All browser routes are stopped.'),
+      ];
+    });
+  }
+
+  private addBrowser() {
+    return this.run(async () => {
+      const b = await this.controller?.addBrowser();
+      if (b) {
+        this.browsers = (await this.controller?.browsers()) ?? this.browsers;
+        this.selected = new Set([...this.selected, b.id]);
+      }
+    });
+  }
+
+  private toggleBrowser(id: string, on: boolean) {
+    const next = new Set(this.selected);
+    if (on) next.add(id);
+    else next.delete(id);
+    this.selected = next;
   }
 
   private statusText(s: RoutingSession): string {
     switch (s.status) {
       case 'connected':
-        return this.t('proxygridvpn-routing-connected', 'Routed');
-      case 'upstream_down':
-        return this.t(
-          'proxygridvpn-routing-down',
-          'Exit unreachable · blocked'
-        );
-      case 'exit_mismatch':
-        return this.t('proxygridvpn-routing-mismatch', 'Exit IP mismatch');
+        return s.verified
+          ? this.t('proxygridvpn-routing-connected', 'Connected · verified')
+          : this.t('proxygridvpn-routing-unverified', 'Not verified');
+      case 'failed':
+        return this.t('proxygridvpn-routing-failed', 'Failed · blocked');
       case 'stopped':
         return this.t('proxygridvpn-routing-stopped', 'Stopped');
       default:
-        return this.t('proxygridvpn-routing-starting', 'Starting…');
+        return this.t('proxygridvpn-routing-verifying', 'Verifying exit…');
     }
   }
 
-  private renderSession(s: RoutingSession) {
-    const bad = s.status === 'upstream_down' || s.status === 'exit_mismatch';
-    return html`<li>
-      <span class="name">${s.browserName} · ${s.regionLabel}</span>
-      <span
-        class="chip ${s.status === 'connected'
-          ? 'connected'
-          : bad
-            ? 'down'
-            : ''}"
-        >${this.statusText(s)}</span
-      >
-      <span class="meta">
-        ${s.exitLabel ? html`${s.exitLabel} · ` : nothing}
-        ${this.t('proxygridvpn-routing-exit-ip', 'Exit IP')}:
-        <span class="ip"
-          >${s.exitIp ??
-          this.t('proxygridvpn-routing-unknown', 'not measured')}</span
-        >
-        ${s.status === 'exit_mismatch' && s.expectedExitIp
-          ? html`<span class="error">
-              (${this.t('proxygridvpn-routing-expected', 'expected')}
-              ${s.expectedExitIp})</span
-            >`
-          : nothing}
-        · ↑${formatBytes(s.bytesUp)} ↓${formatBytes(s.bytesDown)}
-      </span>
-      <span class="actions">
-        <button
-          class="small"
-          ?disabled=${this.busy}
-          @click=${() => this.checkExit(s.id)}
-        >
-          ${this.t('proxygridvpn-routing-check', 'Check IP')}
-        </button>
-        <button
-          class="small"
-          ?disabled=${this.busy}
-          title=${this.t(
-            'proxygridvpn-routing-switch-hint',
-            'Restart this browser on the exit selected above'
-          )}
-          @click=${() => this.switchTo(s.id)}
-        >
-          ${this.t('proxygridvpn-routing-switch', 'Switch exit')}
-        </button>
-        <button
-          class="small"
-          ?disabled=${this.busy}
-          @click=${() => this.stop(s.id)}
-        >
-          ${this.t('proxygridvpn-routing-stop', 'Stop')}
-        </button>
-      </span>
-    </li>`;
+  private renderRoutes() {
+    const c = this.controller!;
+    const handoffs = c.handedOff;
+    if (!this.sessions.length && !handoffs.length) return nothing;
+    return html`<table>
+      <thead>
+        <tr>
+          <th>${this.t('proxygridvpn-routing-browser', 'Browser')}</th>
+          <th>${this.t('proxygridvpn-routing-exit', 'Exit')}</th>
+          <th>${this.t('proxygridvpn-routing-verified-ip', 'Verified IP')}</th>
+          <th>${this.t('proxygridvpn-routing-status', 'Status')}</th>
+          <th>${this.t('proxygridvpn-routing-data', 'Data')}</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        ${this.sessions.map(
+          s =>
+            html`<tr>
+              <td>${s.browserName}</td>
+              <td>${s.exitLabel ?? s.regionLabel}</td>
+              <td class="ip">
+                ${s.verified && s.exitIp
+                  ? s.exitIp
+                  : html`<span class="meta">—</span>`}
+              </td>
+              <td>
+                <span
+                  class="chip ${s.status === 'connected' && s.verified
+                    ? 'connected'
+                    : s.status === 'failed'
+                      ? 'down'
+                      : ''}"
+                  >${this.statusText(s)}</span
+                >
+                ${s.error
+                  ? html`<div class="error note">${s.error}</div>`
+                  : nothing}
+              </td>
+              <td class="meta">
+                ↑${formatBytes(s.bytesUp)} ↓${formatBytes(s.bytesDown)}
+              </td>
+              <td class="actions">
+                <button
+                  class="small"
+                  ?disabled=${this.busy || s.status === 'failed'}
+                  @click=${() =>
+                    this.run(async () => {
+                      await c.checkExit(s.id);
+                    })}
+                >
+                  ${this.t('proxygridvpn-routing-verify', 'Verify')}
+                </button>
+                <button
+                  class="small"
+                  ?disabled=${this.busy}
+                  @click=${() =>
+                    this.run(async () => {
+                      this.noteResults([await c.restart(s.id)]);
+                    })}
+                >
+                  ${this.t('proxygridvpn-routing-restart', 'Restart')}
+                </button>
+                <button
+                  class="small"
+                  ?disabled=${this.busy}
+                  @click=${() =>
+                    this.run(async () => {
+                      await c.stop(s.id);
+                    })}
+                >
+                  ${this.t('proxygridvpn-routing-stop', 'Stop')}
+                </button>
+              </td>
+            </tr>`
+        )}
+        ${handoffs.map(
+          h =>
+            html`<tr>
+              <td>ProxyGrid Browser</td>
+              <td>${h.exitLabel}</td>
+              <td class="meta">
+                ${this.t(
+                  'proxygridvpn-routing-pgb-verifies',
+                  'checked by ProxyGrid Browser'
+                )}
+              </td>
+              <td>
+                <span class="chip"
+                  >${this.t('proxygridvpn-routing-handed', 'Handed off')}</span
+                >
+              </td>
+              <td></td>
+              <td></td>
+            </tr>`
+        )}
+      </tbody>
+    </table>`;
   }
 
   render() {
-    if (!this.controller) return nothing;
-    void this.catalogTick;
-    const countries = this.countries;
-    const country = this.selectedCountry();
+    const c = this.controller;
+    if (!c) return nothing;
+    void this.tick;
+    const catalog = c.catalogNow;
+    const countries = catalog.countries;
+    const exits = c.exits(catalog);
+    const healthy = exits.filter(e => e.available);
+    const remaining = this.accountVersion?.status?.remaining_bytes;
     return html`<div class="card">
-      <p class="section-title">
-        ${this.t('proxygridvpn-routing-title', 'Browser Routing')}
-      </p>
+      <div class="row" style="justify-content: space-between">
+        <p class="section-title">
+          ${this.t('proxygridvpn-routing-title', 'Browser Routing')}
+        </p>
+        <button
+          class="small"
+          ?disabled=${this.busy || !this.sessions.length}
+          @click=${() => this.turnOff()}
+        >
+          ${this.t('proxygridvpn-routing-turn-off', 'Stop all routes')}
+        </button>
+      </div>
       <p>
         ${this.t(
           'proxygridvpn-routing-explainer',
-          "Opens a browser whose traffic goes through a ProxyGrid VPN exit (proxy routing for that browser only, not a per-app VPN). Each browser starts in a new, separate profile and keeps its exit until you stop or switch it; your other browser windows and profiles aren't touched. If the exit can't be reached, that browser's pages fail to load; they never go direct."
+          "Pick one country. Each browser you choose opens in its own new, separate profile and gets an exit IP in that country only, a different one per browser while enough exits are available. Your personal browser profiles, cookies, extensions and bookmarks aren't touched. This routes each browser through the VPN as a proxy; it isn't a VPN for the whole computer. If an exit can't be reached, that browser's pages stop loading; they never go direct or through another country."
         )}
       </p>
       <label>
-        ${this.t('proxygridvpn-routing-browser', 'Browser')}
-        <select
-          @change=${(e: Event) =>
-            (this.browserId = (e.target as HTMLSelectElement).value)}
-        >
-          ${this.browsers.map(
-            b =>
-              html`<option value=${b.id} ?selected=${b.id === this.browserId}>
-                ${b.name}
-              </option>`
-          )}
-        </select>
-      </label>
-      <label>
         ${this.t('proxygridvpn-routing-country', 'Country')}
         <select
-          @change=${(e: Event) => {
-            this.country = (e.target as HTMLSelectElement).value;
-            this.location = AUTO;
-            this.exitId = AUTO;
-          }}
+          ?disabled=${this.busy}
+          @change=${(e: Event) =>
+            this.changeCountry((e.target as HTMLSelectElement).value)}
         >
           ${countries.map(
-            c =>
+            x =>
               html`<option
-                value=${c.country}
-                ?selected=${c.country === country?.country}
-                ?disabled=${!c.available}
+                value=${x.country}
+                ?selected=${x.country === c.country}
+                ?disabled=${!x.available}
               >
-                ${c.label}
+                ${x.label}
               </option>`
           )}
         </select>
       </label>
-      ${country ? this.renderLocationPicker(country) : nothing}
-      ${this.renderExitPicker(this.exitLocation(country))}
-      <button
-        class="btn"
-        ?disabled=${this.busy || !country || !this.browserId}
-        @click=${() => this.launch()}
-      >
-        ${this.busy
-          ? this.t('proxygridvpn-routing-launching', 'Working…')
-          : this.t('proxygridvpn-routing-launch', 'Launch browser')}
-      </button>
-      ${this.error
-        ? html`<p class="error" role="alert">${this.error}</p>`
+      <div>
+        <p class="meta">
+          ${this.t('proxygridvpn-routing-exits', 'Exits in this country')}
+          (${healthy.length}
+          ${this.t('proxygridvpn-routing-healthy', 'healthy')})
+        </p>
+        <div class="exits">
+          ${exits.map(
+            e =>
+              html`<span class="exit ${e.available ? '' : 'down'}"
+                >${e.label}${e.ipv4
+                  ? html` · <span class="ip">${e.ipv4}</span>`
+                  : nothing}${e.load ? ` · ${e.load}` : ''}</span
+              >`
+          )}
+        </div>
+        ${catalog.source === 'regions'
+          ? html`<p class="note">
+              ${this.t(
+                'proxygridvpn-routing-one-exit',
+                'One exit per location for now; more exits appear here as they come online.'
+              )}
+            </p>`
+          : nothing}
+      </div>
+      <div>
+        <p class="meta">
+          ${this.t('proxygridvpn-routing-browsers', 'Browsers')}
+        </p>
+        ${this.browsers.map(
+          b =>
+            html`<div class="browser-row">
+              <input
+                type="checkbox"
+                .checked=${this.selected.has(b.id)}
+                @change=${(e: Event) =>
+                  this.toggleBrowser(
+                    b.id,
+                    (e.target as HTMLInputElement).checked
+                  )}
+                aria-label=${b.name}
+              />
+              <span>${b.name}</span>
+              <select
+                aria-label=${`${b.name} exit`}
+                @change=${(e: Event) => {
+                  const m = new Map(this.exitFor);
+                  m.set(b.id, (e.target as HTMLSelectElement).value);
+                  this.exitFor = m;
+                }}
+              >
+                <option value=${AUTO}>
+                  ${this.t('proxygridvpn-routing-auto', 'Auto')}
+                </option>
+                ${healthy.map(
+                  e =>
+                    html`<option
+                      value=${e.key}
+                      ?selected=${this.exitFor.get(b.id) === e.key}
+                    >
+                      ${e.label}
+                    </option>`
+                )}
+              </select>
+            </div>`
+        )}
+        <button
+          class="small"
+          ?disabled=${this.busy}
+          @click=${() => this.addBrowser()}
+        >
+          ${this.t('proxygridvpn-routing-add-browser', 'Add a browser…')}
+        </button>
+      </div>
+      <label class="switch">
+        <input
+          type="checkbox"
+          .checked=${c.failover}
+          @change=${(e: Event) => {
+            c.failover = (e.target as HTMLInputElement).checked;
+            this.tick++;
+          }}
+        />
+        ${this.t(
+          'proxygridvpn-routing-failover',
+          'If an exit fails, switch that browser to another exit in the same country'
+        )}
+      </label>
+      <div class="row">
+        <button
+          class="btn"
+          ?disabled=${this.busy || !c.country || !healthy.length}
+          @click=${() => this.autoAssign()}
+        >
+          ${this.busy
+            ? this.t('proxygridvpn-routing-working', 'Working…')
+            : this.t('proxygridvpn-routing-assign', 'Auto Assign')}
+        </button>
+        <button
+          class="small"
+          ?disabled=${this.busy || !this.sessions.length}
+          @click=${() =>
+            this.run(async () => {
+              await c.verifyAll();
+            })}
+        >
+          ${this.t('proxygridvpn-routing-verify-all', 'Verify Exit IPs')}
+        </button>
+      </div>
+      ${c.country && !healthy.length
+        ? html`<p class="error" role="alert">
+            ${this.t(
+              'proxygridvpn-routing-blocked',
+              'No healthy exit is available in this country right now. Browser Routing is blocked; it never uses another country.'
+            )}
+          </p>`
         : nothing}
-      ${this.notice ? html`<p role="status">${this.notice}</p>` : nothing}
-      ${this.sessions.length
-        ? html`<ul>
-            ${this.sessions.map(s => this.renderSession(s))}
-          </ul>`
+      ${this.error
+        ? html`<p class="error" role="alert" style="white-space: pre-line">
+            ${this.error}
+          </p>`
+        : nothing}
+      ${this.notices.map(n => html`<p role="status">${n}</p>`)}
+      ${this.renderRoutes()}
+      ${typeof remaining === 'number'
+        ? html`<p class="note">
+            ${this.t(
+              'proxygridvpn-routing-quota',
+              `All routes share your plan's data: ${formatBytes(remaining)} left this period.`,
+              'amount',
+              formatBytes(remaining)
+            )}
+          </p>`
         : nothing}
     </div>`;
   }

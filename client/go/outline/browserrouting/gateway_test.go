@@ -170,7 +170,7 @@ func directBase() transport.StreamDialer {
 
 func newTestGateway(t *testing.T, ss *ssServer) (*Gateway, *PeerFilter) {
 	t.Helper()
-	up, err := NewUpstreamDialer(context.Background(), ss.accessKey(), directBase())
+	up, err := NewUpstreamDialer(context.Background(), ss.accessKey(), directBase(), "")
 	require.NoError(t, err)
 	peers := NewPeerFilter()
 	g, err := NewGateway("s1", up, peers, nil)
@@ -409,7 +409,7 @@ func TestMeasureExitIPUsesTheSessionUpstream(t *testing.T) {
 		l.Close()
 	}
 	ss := newSSServer(t, map[string]string{"ip.test": "127.0.0.1"}, source)
-	up, err := NewUpstreamDialer(context.Background(), ss.accessKey(), directBase())
+	up, err := NewUpstreamDialer(context.Background(), ss.accessKey(), directBase(), "")
 	require.NoError(t, err)
 	ip, err := MeasureExitIP(context.Background(), up, fmt.Sprintf("http://ip.test:%d/", ln.Addr().(*net.TCPAddr).Port))
 	require.NoError(t, err)
@@ -424,21 +424,21 @@ func TestUpstreamDialerAcceptsAppKeyFormatsOnly(t *testing.T) {
 	ss := newSSServer(t, nil, nil)
 	base := directBase()
 	ctx := context.Background()
-	_, err := NewUpstreamDialer(ctx, ss.accessKey(), base)
+	_, err := NewUpstreamDialer(ctx, ss.accessKey(), base, "")
 	require.NoError(t, err)
 	host, port, _ := net.SplitHostPort(ss.ln.Addr().String())
 	legacy := fmt.Sprintf(`{"server":%q,"server_port":%s,"password":%q,"method":%q}`, host, port, ss.secret, testCipher)
-	_, err = NewUpstreamDialer(ctx, legacy, base)
+	_, err = NewUpstreamDialer(ctx, legacy, base, "")
 	require.NoError(t, err)
-	_, err = NewUpstreamDialer(ctx, "transport: "+strconv.Quote(ss.accessKey()), base)
+	_, err = NewUpstreamDialer(ctx, "transport: "+strconv.Quote(ss.accessKey()), base, "")
 	require.NoError(t, err)
 
-	_, err = NewUpstreamDialer(ctx, "", base)
+	_, err = NewUpstreamDialer(ctx, "", base, "")
 	require.Error(t, err)
-	_, err = NewUpstreamDialer(ctx, `{"error": {"message": "Key disabled"}}`, base)
+	_, err = NewUpstreamDialer(ctx, `{"error": {"message": "Key disabled"}}`, base, "")
 	require.ErrorContains(t, err, "Key disabled")
 	// A config with no tunnel would dial directly: refused.
-	_, err = NewUpstreamDialer(ctx, `{"transport": {"$type": "tcpudp", "tcp": null, "udp": null}}`, base)
+	_, err = NewUpstreamDialer(ctx, `{"transport": {"$type": "tcpudp", "tcp": null, "udp": null}}`, base, "")
 	require.Error(t, err)
 }
 
@@ -502,4 +502,61 @@ func TestManagerProtocol(t *testing.T) {
 	m.mu.Lock()
 	require.Empty(t, m.sessions)
 	m.mu.Unlock()
+}
+
+func TestUpstreamIsLockedToTheAssignedExit(t *testing.T) {
+	echoPort, accepts := echoServer(t)
+	ss := newSSServer(t, map[string]string{"echo.test": "127.0.0.1"}, nil)
+	ctx := context.Background()
+
+	// The key points at 127.0.0.1, the assigned exit is elsewhere: rejected up front.
+	_, err := NewUpstreamDialer(ctx, ss.accessKey(), directBase(), "198.51.100.7")
+	require.ErrorIs(t, err, ErrEndpointChanged)
+
+	// Matching exit: works.
+	up, err := NewUpstreamDialer(ctx, ss.accessKey(), directBase(), "127.0.0.1")
+	require.NoError(t, err)
+	peers := NewPeerFilter()
+	require.NoError(t, peers.AllowTree(os.Getpid()))
+	g, err := NewGateway("locked", up, peers, nil)
+	require.NoError(t, err)
+	defer g.Close()
+	c, code, err := socksConnect(t, g.Port(), "echo.test", echoPort)
+	require.NoError(t, err)
+	require.Equal(t, byte(replySucceeded), code)
+	c.Close()
+
+	// The locked dialer refuses any other address, even one a config resolves to later.
+	ld := &lockedDialer{base: directBase(), want: netip.MustParseAddr("127.0.0.1")}
+	_, err = ld.DialStream(ctx, "127.0.0.2:"+strconv.Itoa(echoPort))
+	require.ErrorIs(t, err, ErrEndpointChanged)
+	_, err = ld.DialStream(ctx, "localhost:"+strconv.Itoa(echoPort))
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, accepts.Load(), int64(1))
+}
+
+func TestUpstreamIsPinnedToItsFirstServer(t *testing.T) {
+	ctx := context.Background()
+	pd := &pinnedDialer{base: directBase()}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	c, err := pd.DialStream(ctx, "127.0.0.1:"+port)
+	require.NoError(t, err)
+	c.Close()
+	c, err = pd.DialStream(ctx, "localhost:"+port) // resolves to the same address
+	require.NoError(t, err)
+	c.Close()
+	_, err = pd.DialStream(ctx, "127.0.0.2:"+port)
+	require.ErrorIs(t, err, ErrEndpointChanged)
 }

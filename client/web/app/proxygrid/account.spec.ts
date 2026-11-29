@@ -189,16 +189,13 @@ describe('ProxyGridSession', () => {
 describe('ProxyGridAccount', () => {
   describe('routingKey', () => {
     const SEL1 = {
-      kind: 'selector' as const,
-      selector: {exit_id: 'sel1'},
+      kind: 'pinned' as const,
+      exitId: 'sel1',
       location: 'ap-northeast-1',
-      label: 'Tokyo · 1',
     };
     const LEGACY = {
       kind: 'legacy-region' as const,
-      region: 'ap-northeast-1',
       location: 'ap-northeast-1',
-      label: 'Tokyo',
     };
 
     it('reuses the region key the system VPN already has (legacy)', async () => {
@@ -242,6 +239,8 @@ describe('ProxyGridAccount', () => {
           exitId: 'sel1',
           label: 'Tokyo 1',
           ipv4: '57.182.95.104',
+          country: null,
+          location: null,
           draining: false,
         },
         migratedFrom: null,
@@ -269,9 +268,8 @@ describe('ProxyGridAccount', () => {
         });
       await session.signIn('a@b.c', 'pw');
       await account.refresh();
-      const auto = {...SEL1, selector: {location: 'ap-northeast-1'}};
-      expect((await account.routingKey(auto)).migratedFrom).toEqual('tyo2');
-      expect((await account.routingKey(auto)).migratedFrom).toBeNull();
+      expect((await account.routingKey(SEL1)).migratedFrom).toEqual('tyo2');
+      expect((await account.routingKey(SEL1)).migratedFrom).toBeNull();
     });
 
     it('refuses when the data allowance is used up', async () => {

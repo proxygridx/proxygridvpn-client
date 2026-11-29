@@ -22,7 +22,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goccy/go-yaml"
@@ -43,7 +46,12 @@ const maxDynamicKeySize = 64 << 10
 //
 // The result is never a direct dialer: a config that would dial targets directly is rejected,
 // so a session can only fail closed, never leak.
-func NewUpstreamDialer(ctx context.Context, accessKey string, base transport.StreamDialer) (transport.StreamDialer, error) {
+//
+// expectServer, when set, is the only server address this session may dial: the IPv4 of the exit
+// the key is bound to. A key (for example a dynamic key) that now points anywhere else is
+// rejected, and every later dial to another address fails, so a session can never silently
+// change exits.
+func NewUpstreamDialer(ctx context.Context, accessKey string, base transport.StreamDialer, expectServer string) (transport.StreamDialer, error) {
 	accessKey = strings.TrimSpace(accessKey)
 	if accessKey == "" {
 		return nil, errors.New("empty access key")
@@ -59,8 +67,18 @@ func NewUpstreamDialer(ctx context.Context, accessKey string, base transport.Str
 	if err != nil {
 		return nil, err
 	}
+	// Every session is pinned to one server address: the one it starts on, or expectServer. A
+	// later change (for example a dynamic key that now points elsewhere) fails closed.
+	var upstreamBase transport.StreamDialer = &pinnedDialer{base: base}
+	if expectServer != "" {
+		want, err := netip.ParseAddr(expectServer)
+		if err != nil || !want.Is4() {
+			return nil, errors.New("invalid exit address")
+		}
+		upstreamBase = &lockedDialer{base: base, want: want}
+	}
 	// UDP is never carried by a gateway: the packet side gets a dialer that always fails.
-	parser := configregistry.NewDefaultTransportProvider(base, noPacketDialer{})
+	parser := configregistry.NewDefaultTransportProvider(upstreamBase, noPacketDialer{})
 	pair, err := parser.Parse(ctx, transportConfig)
 	if err != nil {
 		return nil, fmt.Errorf("invalid access key: %w", err)
@@ -68,7 +86,96 @@ func NewUpstreamDialer(ctx context.Context, accessKey string, base transport.Str
 	if pair.StreamDialer == nil || pair.StreamDialer.ConnType != configregistry.ConnTypeTunneled {
 		return nil, errors.New("access key does not tunnel TCP through a VPN server")
 	}
+	if expectServer != "" {
+		if host := keyServerHost(transportConfig); host != "" && host != expectServer {
+			if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().String() != expectServer {
+				return nil, ErrEndpointChanged
+			}
+		}
+	}
 	return pair, nil
+}
+
+// ErrEndpointChanged means the key no longer points at the exit the session is bound to.
+var ErrEndpointChanged = errors.New("exit verification failed: the VPN server address changed during this session")
+
+// lockedDialer dials only the assigned exit's address. Host names are resolved and must resolve
+// to that address; the connection then goes to the address itself.
+type lockedDialer struct {
+	base transport.StreamDialer
+	want netip.Addr
+}
+
+func (d *lockedDialer) DialStream(ctx context.Context, addr string) (transport.StreamConn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Unmap() != d.want {
+			return nil, ErrEndpointChanged
+		}
+		return d.base.DialStream(ctx, addr)
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ip := range ips {
+		if ip.Unmap() == d.want {
+			return d.base.DialStream(ctx, net.JoinHostPort(d.want.String(), port))
+		}
+	}
+	return nil, ErrEndpointChanged
+}
+
+// pinnedDialer resolves the server on first use and then only ever dials that address.
+type pinnedDialer struct {
+	base transport.StreamDialer
+	mu   sync.Mutex
+	addr netip.Addr
+}
+
+func (d *pinnedDialer) DialStream(ctx context.Context, addr string) (transport.StreamConn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	var ips []netip.Addr
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ips = []netip.Addr{ip.Unmap()}
+	} else if ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip4", host); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	pinned := d.addr
+	if !pinned.IsValid() && len(ips) > 0 {
+		d.addr = ips[0].Unmap()
+		pinned = d.addr
+	}
+	d.mu.Unlock()
+	for _, ip := range ips {
+		if ip.Unmap() == pinned {
+			return d.base.DialStream(ctx, net.JoinHostPort(pinned.String(), port))
+		}
+	}
+	return nil, ErrEndpointChanged
+}
+
+// keyServerHost returns the server host of a simple Shadowsocks key (ss:// link or legacy JSON),
+// or "" for other config shapes (which the locked dialer still enforces on every dial).
+func keyServerHost(cfg any) string {
+	switch v := cfg.(type) {
+	case string:
+		if u, err := url.Parse(strings.TrimSpace(v)); err == nil && u.Scheme == "ss" {
+			return u.Hostname()
+		}
+	case map[string]any:
+		if s, ok := v["server"].(string); ok {
+			return s
+		}
+	}
+	return ""
 }
 
 type noPacketDialer struct{}

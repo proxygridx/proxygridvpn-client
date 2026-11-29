@@ -12,114 +12,127 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {RoutingKey} from './account';
+import type {RouteKeyRequest, RoutingKey} from './account';
 import {LocationsResponse, ProxyGridApiError, VpnStatus} from './api';
 import {
   BrowserRoutingController,
   PROXYGRID_BROWSER_ID,
   RoutingAccount,
 } from './browser_routing';
-import {ResolvedSelection} from './exits';
-import {BrowserRoutingBackend, RoutingSession} from '../platform';
+import {BrowserRoutingBackend, RoutingSession} from './routing_types';
 
-const SEOUL: LocationsResponse = {
-  countries: [
-    {
-      country: 'KR',
-      label: 'South Korea',
-      locations: [
-        {
-          location: 'ap-northeast-2',
-          label: 'Seoul',
-          exits: [
-            {
-              exit_id: 'sel1',
-              label: 'Seoul 1',
-              ipv4: '198.51.100.1',
-              status: 'available',
-            },
-            {
-              exit_id: 'sel2',
-              label: 'Seoul 2',
-              ipv4: '198.51.100.2',
-              status: 'available',
-            },
-            {
-              exit_id: 'sel3',
-              label: 'Seoul 3',
-              ipv4: '198.51.100.3',
-              status: 'available',
-            },
-          ],
-        },
-      ],
-    },
-  ],
+const IP: Record<string, string> = {
+  sel1: '198.51.100.1',
+  sel2: '198.51.100.2',
+  sel3: '198.51.100.3',
+  sel4: '198.51.100.4',
+  tyo1: '203.0.113.1',
 };
 
-function session(overrides: Partial<RoutingSession> = {}): RoutingSession {
+/** A mock GET /vpn/locations: Korea (sel1-sel4, one optionally down) and Japan (tyo1). */
+function locations(
+  down: string[] = [],
+  krExits = ['sel1', 'sel2', 'sel3', 'sel4']
+): LocationsResponse {
+  const exit = (id: string) => ({
+    exit_id: id,
+    label: id.toUpperCase(),
+    ipv4: IP[id],
+    status: down.includes(id) ? 'unavailable' : 'available',
+  });
   return {
-    id: 's1',
-    browserId: 'chrome',
-    browserName: 'Google Chrome',
-    region: 'ap-northeast-2',
-    regionLabel: 'Seoul',
-    exitId: null,
-    exitLabel: null,
-    expectedExitIp: null,
-    mode: 'auto',
-    status: 'connected',
-    exitIp: '198.51.100.1',
-    bytesUp: 0,
-    bytesDown: 0,
-    startedAt: 0,
-    ...overrides,
+    countries: [
+      {
+        country: 'KR',
+        label: 'South Korea',
+        locations: [
+          {
+            location: 'ap-northeast-2',
+            label: 'Seoul',
+            exits: krExits.map(exit),
+          },
+        ],
+      },
+      {
+        country: 'JP',
+        label: 'Japan',
+        locations: [
+          {location: 'ap-northeast-1', label: 'Tokyo', exits: [exit('tyo1')]},
+        ],
+      },
+    ],
   };
 }
 
-function setup(locations: LocationsResponse | null, key?: Partial<RoutingKey>) {
-  const backend = jasmine.createSpyObj<BrowserRoutingBackend>('backend', [
-    'browsers',
-    'launch',
-    'list',
-    'checkExit',
-    'stop',
-  ]);
+function setup(
+  opts: {
+    locations?: LocationsResponse | null;
+    keyFor?: (r: RouteKeyRequest) => Partial<RoutingKey>;
+  } = {}
+) {
+  let sessions: RoutingSession[] = [];
+  let n = 0;
+  const backend: jasmine.SpyObj<BrowserRoutingBackend> = jasmine.createSpyObj(
+    'backend',
+    ['browsers', 'launch', 'list', 'checkExit', 'stop']
+  );
   backend.browsers.and.resolveTo([
     {id: 'chrome', name: 'Google Chrome', kind: 'chromium'},
+    {id: 'coccoc', name: 'Cốc Cốc', kind: 'chromium'},
     {id: 'firefox', name: 'Firefox', kind: 'firefox'},
+    {id: 'edge', name: 'Microsoft Edge', kind: 'chromium'},
   ]);
-  backend.launch.and.callFake(async req => session({exitId: req.exitId}));
-  backend.stop.and.resolveTo();
-  const selections: Array<[ResolvedSelection, boolean | undefined]> = [];
-  let keyError: Error | null = null;
+  backend.launch.and.callFake(async req => {
+    const s: RoutingSession = {
+      id: `s${++n}`,
+      browserId: req.browserId,
+      browserName: req.browserId,
+      region: req.region,
+      regionLabel: req.regionLabel,
+      exitId: req.exitId,
+      exitLabel: req.exitLabel,
+      expectedExitIp: req.expectedExitIp,
+      mode: req.mode,
+      status: 'connected',
+      verified: true,
+      error: null,
+      exitIp: req.expectedExitIp,
+      bytesUp: 0,
+      bytesDown: 0,
+      startedAt: 0,
+    };
+    sessions.push(s);
+    return s;
+  });
+  backend.list.and.callFake(async () => sessions.map(s => ({...s})));
+  backend.stop.and.callFake(async id => {
+    sessions = sessions.filter(s => s.id !== id);
+  });
+  const requests: RouteKeyRequest[] = [];
   const account: RoutingAccount = {
     current: {
       status: null as VpnStatus | null,
       activeRegions: [{region: 'ap-northeast-2', label: 'Seoul'}],
     },
     async routingLocations() {
-      return locations;
+      return opts.locations === undefined ? locations() : opts.locations;
     },
-    async routingKey(selection, rotate) {
-      selections.push([selection, rotate]);
-      if (keyError) throw keyError;
-      const pinned =
-        selection.kind === 'selector' && 'exit_id' in selection.selector;
-      const id = pinned
-        ? (selection.selector as {exit_id: string}).exit_id
-        : 'sel1';
+    async routingKey(r) {
+      requests.push(r);
+      const id = r.kind === 'pinned' ? r.exitId : 'sel1';
       return {
-        accessKey: 'ssconf://api.proxygrid.net/vpn/c/token',
-        mode: pinned ? 'pinned' : 'auto',
+        accessKey: `ssconf://api.proxygrid.net/vpn/c/${id}`,
+        mode: r.kind === 'pinned' ? 'pinned' : 'legacy',
         exit: {
           exitId: id,
-          label: id,
-          ipv4: `198.51.100.${id.slice(-1)}`,
+          label: id.toUpperCase(),
+          ipv4: IP[id],
+          country: id.startsWith('tyo') ? 'JP' : 'KR',
+          location: r.location,
           draining: false,
         },
         migratedFrom: null,
-        ...key,
+        ...opts.keyFor?.(r),
       };
     },
   };
@@ -135,127 +148,187 @@ function setup(locations: LocationsResponse | null, key?: Partial<RoutingKey>) {
   return {
     backend,
     controller,
-    selections,
+    requests,
     opened,
-    failKey: (e: Error) => (keyError = e),
+    sessions: () => sessions,
+    fail: (id: string) => {
+      const s = sessions.find(x => x.id === id)!;
+      s.status = 'failed';
+      s.verified = false;
+    },
   };
 }
 
-describe('BrowserRoutingController', () => {
-  it('lists ProxyGrid Browser first, then the detected browsers', async () => {
-    const {controller} = setup(null);
-    expect((await controller.browsers()).map(b => b.id)).toEqual([
-      PROXYGRID_BROWSER_ID,
+describe('BrowserRoutingController (country lock)', () => {
+  it('A: four browsers in Korea get four distinct Korean exits with pinned keys', async () => {
+    const {controller, requests, backend} = setup();
+    await controller.setCountry('KR');
+    const r = await controller.autoAssign([
       'chrome',
+      'coccoc',
       'firefox',
+      'edge',
+    ]);
+    expect(r.errors).toEqual([]);
+    expect(
+      requests.map(x => (x.kind === 'pinned' ? x.exitId : x.kind))
+    ).toEqual(['sel1', 'sel2', 'sel3', 'sel4']);
+    const launched = backend.launch.calls
+      .allArgs()
+      .map(([q]) => [q.browserId, q.expectedExitIp, q.mode]);
+    expect(launched).toEqual([
+      ['chrome', '198.51.100.1', 'pinned'],
+      ['coccoc', '198.51.100.2', 'pinned'],
+      ['firefox', '198.51.100.3', 'pinned'],
+      ['edge', '198.51.100.4', 'pinned'],
     ]);
   });
 
-  it('runs three browsers on three exits of one country, each with its server-reported IP', async () => {
-    const {controller, backend, selections} = setup(SEOUL);
-    await controller.launch('chrome', {
-      country: 'KR',
-      location: 'ap-northeast-2',
-      exitId: 'sel1',
+  it('B: with two Korean exits, four browsers share them fairly and stay in Korea', async () => {
+    const {controller, requests} = setup({
+      locations: locations([], ['sel1', 'sel2']),
     });
-    await controller.launch('firefox', {
-      country: 'KR',
-      location: 'ap-northeast-2',
-      exitId: 'sel2',
-    });
-    await controller.launch('edge', {
-      country: 'KR',
-      location: 'ap-northeast-2',
-      exitId: 'sel3',
-    });
-    expect(
-      selections.map(([s]) => (s.kind === 'selector' ? s.selector : null))
-    ).toEqual([{exit_id: 'sel1'}, {exit_id: 'sel2'}, {exit_id: 'sel3'}]);
-    expect(selections.every(([, rotate]) => !rotate)).toBeTrue();
-    const reqs = backend.launch.calls.allArgs().map(([r]) => r);
-    expect(
-      reqs.map(r => [r.browserId, r.exitId, r.expectedExitIp, r.mode])
-    ).toEqual([
-      ['chrome', 'sel1', '198.51.100.1', 'pinned'],
-      ['firefox', 'sel2', '198.51.100.2', 'pinned'],
-      ['edge', 'sel3', '198.51.100.3', 'pinned'],
+    await controller.setCountry('KR');
+    await controller.autoAssign(['chrome', 'coccoc', 'firefox', 'edge']);
+    expect(requests.map(x => (x.kind === 'pinned' ? x.exitId : ''))).toEqual([
+      'sel1',
+      'sel2',
+      'sel1',
+      'sel2',
     ]);
   });
 
-  it('falls back to the legacy region key while /vpn/locations is missing', async () => {
-    const {controller, selections} = setup(null);
-    await controller.launch('chrome', {
-      country: 'KR',
-      location: null,
-      exitId: null,
-    });
-    expect(selections[0][0]).toEqual(
-      jasmine.objectContaining({
-        kind: 'legacy-region',
-        region: 'ap-northeast-2',
-      })
-    );
+  it('C: changing the country stops every route and reassigns them in the new country', async () => {
+    const {controller, sessions, backend} = setup();
+    await controller.setCountry('JP');
+    await controller.autoAssign(['chrome', 'firefox']);
+    expect(sessions().every(s => s.exitId === 'tyo1')).toBeTrue();
+    const r = await controller.setCountry('KR');
+    expect(r.stopped).toEqual(2);
+    expect(backend.stop).toHaveBeenCalledTimes(2);
+    expect(sessions().map(s => s.exitId)).toEqual(['sel1', 'sel2']);
+    expect(sessions().some(s => s.region === 'ap-northeast-1')).toBeFalse();
   });
 
-  it('shows the exact server message and launches nothing when a pinned exit is unavailable', async () => {
-    const {controller, backend, failKey} = setup(SEOUL);
-    failKey(
-      new ProxyGridApiError(
-        409,
-        'This exit is unavailable right now. Choose another exit or Auto.',
-        'exit_unavailable'
-      )
+  it('D: with failover off, a failed route stays blocked; with it on, it moves within the country only', async () => {
+    const {controller, sessions, fail} = setup({
+      locations: locations(['sel3', 'sel4']),
+    });
+    await controller.setCountry('KR');
+    await controller.autoAssign(['chrome', 'firefox']);
+    const chrome = sessions().find(s => s.browserId === 'chrome')!;
+    fail(chrome.id);
+    expect(await controller.handleFailures(sessions())).toEqual([]);
+    expect(sessions().find(s => s.id === chrome.id)?.status).toEqual('failed');
+
+    controller.failover = true;
+    const notices = await controller.handleFailures(sessions());
+    expect(notices.length).toEqual(1);
+    const moved = sessions().find(s => s.browserId === 'chrome')!;
+    expect(moved.exitId).toEqual('sel2');
+    expect(moved.region).toEqual('ap-northeast-2');
+  });
+
+  it('blocks when the country has no healthy exit, never using another country', async () => {
+    const {controller, backend} = setup({
+      locations: locations(['sel1', 'sel2', 'sel3', 'sel4']),
+    });
+    await controller.setCountry('KR');
+    await expectAsync(controller.launch('chrome', null)).toBeRejectedWithError(
+      /No healthy exit.*never uses another country/
     );
+    expect(backend.launch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a manual exit from another country', async () => {
+    const {controller} = setup();
+    await controller.setCountry('KR');
     await expectAsync(
-      controller.launch('chrome', {
-        country: 'KR',
-        location: 'ap-northeast-2',
-        exitId: 'sel2',
-      })
+      controller.launch('chrome', 'tyo1')
+    ).toBeRejectedWithError(/not in South Korea/);
+  });
+
+  it('fails exit verification when the key is bound elsewhere, in another country, or to another IP', async () => {
+    for (const bad of [
+      {
+        exit: {
+          exitId: 'sel9',
+          label: 'SEL9',
+          ipv4: IP.sel1,
+          country: 'KR',
+          location: 'ap-northeast-2',
+          draining: false,
+        },
+      },
+      {
+        exit: {
+          exitId: 'sel1',
+          label: 'SEL1',
+          ipv4: IP.sel1,
+          country: 'JP',
+          location: 'ap-northeast-1',
+          draining: false,
+        },
+      },
+      {
+        exit: {
+          exitId: 'sel1',
+          label: 'SEL1',
+          ipv4: '192.0.2.99',
+          country: 'KR',
+          location: 'ap-northeast-2',
+          draining: false,
+        },
+      },
+      {mode: 'auto' as const},
+    ]) {
+      const {controller, backend} = setup({keyFor: () => bad});
+      await controller.setCountry('KR');
+      await expectAsync(
+        controller.launch('chrome', 'sel1')
+      ).toBeRejectedWithError(/Exit verification failed/);
+      expect(backend.launch).not.toHaveBeenCalled();
+    }
+  });
+
+  it('shows the exact server message when a pinned exit is unavailable', async () => {
+    const {controller} = setup({
+      keyFor: () => {
+        throw new ProxyGridApiError(
+          409,
+          'This exit is unavailable right now. Choose another exit or Auto.',
+          'exit_unavailable'
+        );
+      },
+    });
+    await controller.setCountry('KR');
+    await expectAsync(
+      controller.launch('chrome', 'sel1')
     ).toBeRejectedWithError(
       'This exit is unavailable right now. Choose another exit or Auto.'
     );
-    expect(backend.launch).not.toHaveBeenCalled();
   });
 
-  it('tells the user when an auto key moved to another exit', async () => {
-    const {controller} = setup(SEOUL, {migratedFrom: 'sel2'});
-    const r = await controller.launch('chrome', {
-      country: 'KR',
-      location: null,
-      exitId: null,
-    });
-    expect(r.kind === 'session' && r.notice).toEqual(
-      'Exit changed because Seoul 2 became unavailable.'
-    );
+  it('uses the legacy region key while /vpn/locations is missing', async () => {
+    const {controller, requests} = setup({locations: null});
+    await controller.setCountry('KR');
+    await controller.launch('chrome', null);
+    expect(requests).toEqual([
+      {kind: 'legacy-region', location: 'ap-northeast-2'},
+    ]);
   });
 
-  it('switches a session only on request: stop, then relaunch the same browser', async () => {
-    const {controller, backend} = setup(SEOUL);
-    backend.list.and.resolveTo([session({id: 's9', browserId: 'firefox'})]);
-    await controller.switchSession('s9', {
-      country: 'KR',
-      location: 'ap-northeast-2',
-      exitId: 'sel3',
-    });
-    expect(backend.stop).toHaveBeenCalledOnceWith('s9');
-    expect(backend.launch.calls.mostRecent().args[0]).toEqual(
-      jasmine.objectContaining({browserId: 'firefox', exitId: 'sel3'})
-    );
-  });
-
-  it('hands ProxyGrid Browser a launch link with region, location and exit, and no key', async () => {
-    const {controller, backend, selections, opened} = setup(SEOUL);
-    const r = await controller.launch(PROXYGRID_BROWSER_ID, {
-      country: 'KR',
-      location: 'ap-northeast-2',
-      exitId: 'sel3',
-    });
+  it('hands ProxyGrid Browser its exit and counts it in the balance', async () => {
+    const {controller, opened, requests} = setup();
+    await controller.setCountry('KR');
+    const r = await controller.launch(PROXYGRID_BROWSER_ID, null);
     expect(r.kind).toEqual('handed-off');
     expect(opened).toEqual([
-      'proxygrid-browser://launch?v=1&region=ap-northeast-2&location=ap-northeast-2&exit=sel3',
+      'proxygrid-browser://launch?v=1&region=ap-northeast-2&exit=sel1',
     ]);
-    expect(selections).toEqual([]);
-    expect(backend.launch).not.toHaveBeenCalled();
+    await controller.launch('chrome', null);
+    expect(requests.map(x => (x.kind === 'pinned' ? x.exitId : ''))).toEqual([
+      'sel2',
+    ]);
   });
 });

@@ -82,37 +82,44 @@ Firefox prefs:
 - HTTP/3 off, no prefetch or predictor.
 - WebRTC ICE limited to proxied, default-address, no-host candidates.
 
-## Countries, locations and exits
+## Country lock
 
-The picker is **country → location → exit**, with Auto at each level (for example "United
-States: Auto", a specific US location, or a specific exit). Changing the exit keeps the country
-and location. The code reads the list, not the count: today each location has one exit.
+The user selects **one country**. Every managed browser gets an exit in that country only, a
+different exit per browser while enough healthy exits exist, then shared fairly (KR-01, 02, 03,
+01, 02...). Never another country, never direct. See
+`specs/proxygridvpn-browser-routing-country-lock-2026-11-29.md`.
 
 - **Catalog:** `GET /vpn/locations` (exit pools API v1), parsed in
   `client/web/app/proxygrid/exits.ts`. While that endpoint returns 404 (not deployed), the
-  catalog is built from `GET /vpn/plans` regions: one location and one exit per region, using
-  the legacy region key. Exits are never invented.
-- **Keys:** `POST /vpn/keys` with one selector:
-  - `{exit_id}` for a specific exit (pinned);
-  - `{location}` for Auto in a location, or in a country that has only one location;
-  - `{country}` for Auto across a country.
-  Selector keys are reused server side. `rotate: true` is sent only on an explicit user action,
-  so no key is created per launch.
-- **Exit check:** the key response carries the exit's IPv4 (`key.exit.ipv4`). Before the browser
-  starts, the gateway measures the session's real exit IP; if it differs, the launch is refused
-  ("Exit IP mismatch"). A later check that differs marks the session `exit_mismatch`.
-- **Errors fail closed with the server's exact message:** `exit_unavailable`,
-  `exit_full_for_free`, `no_exit_available`, unknown selectors, and the dynamic key's 503 or 410
-  message. A pinned session is never moved to another exit.
-- **Auto key moves** (`migrated_from`) are shown once: "Exit changed because Seoul 2 became
-  unavailable."
-- **Sticky sessions:** a session keeps the dialer (and so the exit) it started with for its whole
-  life. Changing the picker only affects new launches. **Switch exit** restarts that one browser
-  on the newly selected exit; other sessions are not touched.
-- **ProxyGrid Browser** gets
-  `proxygrid-browser://launch?v=1&region=<region>[&location=<location>][&exit=<exit_id>]`, with
-  no keys or tokens. An absent location or exit means Auto. Country-wide Auto has no
-  `region`-free form, so it passes the country's first available location as `region`.
+  catalog has one exit per region from `GET /vpn/plans` and uses the legacy region key. Exits are
+  never invented.
+- **Auto Assign** picks the healthy exit with the fewest local routes. A manual choice lists only
+  the selected country's healthy exits. ProxyGrid Browser handoffs count in the balance.
+- **Pinned keys only:** each route uses `POST /vpn/keys {exit_id}` (reused). Routes never use
+  `{country}` or `{location}` auto keys, which the server may move to another exit.
+- **Verification before "Connected":**
+  - the key must be pinned to the chosen exit;
+  - the key's exit country must be the selected country;
+  - the key's `exit.ipv4` must equal the listed IPv4;
+  - the IP measured through the route's own gateway must equal it.
+  Any mismatch refuses the route ("Exit verification failed"). A route shows Connected only after
+  this check.
+- **Endpoint pinning:** each gateway pins the server address its session starts on. If the key
+  (for example a dynamic key) later points anywhere else, every dial fails: the route never
+  changes exits silently.
+- **Country change** stops every route (their browsers fail closed), then reassigns the same
+  browsers in the new country. No old-country route survives.
+- **Exit failure** stops only that route and shows the error; the browser stays blocked. The
+  others keep working. An off-by-default policy ("If an exit fails, switch that browser to another
+  exit in the same country") moves it to another exit of the same country, with a notice. If no
+  exit is left in the country, routing is blocked.
+- **Browsers:** Chrome, Cốc Cốc, Edge, Brave, Vivaldi, Chromium (flags), Firefox (user.js), and
+  any executable the user adds. Each route is a new instance with its own new profile, so it never
+  attaches to a running personal instance.
+- **ProxyGrid Browser** gets `proxygrid-browser://launch?v=1&region=<location>&exit=<exit_id>`,
+  with no keys or tokens, and pins that exit on its own native route.
+- **Sticky:** a route keeps its exit for its whole life. Restart keeps the exit; moving to another
+  exit is an explicit action.
 
 ## IPv6
 
@@ -135,8 +142,11 @@ needs a local IPv6 path. The CI test checks that a page cannot reach an IPv6 add
   - accepted key formats;
   - the control protocol.
 - `.github/workflows/browser-routing.yml` (Windows and macOS runners) runs those tests, then
-  `client/electron/browser_routing/test/routing_network_test.mjs`. That test uses real browsers
-  and real packets:
+  `client/electron/browser_routing/test/routing_network_test.mjs`. That test drives the real
+  country-lock controller against a mock `/vpn/locations`, with real browsers and real packets
+  (Korea sel1-3 and Japan tyo1-2 simulated by local servers). It covers tests A to E: Japan, then
+  a switch to Korea with no surviving Japanese route; four routes on three Korean exits; one exit
+  down (blocked, no move, then same-country failover when enabled). It also checks:
   - Three exits in one country (local Shadowsocks servers sending from 127.0.0.11, .12, .13).
     Chrome on KR #1, Firefox on KR #2, Edge on KR #3 and a fourth Chromium session sharing KR
     #1's key start at the same time, each on its own gateway.

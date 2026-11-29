@@ -24,7 +24,7 @@ import {
   VpnStatus,
 } from './api';
 import {userMessage} from './errors';
-import {isIPv4, ResolvedSelection} from './exits';
+import {isIPv4} from './exits';
 import {ProxyGridSession, SessionState} from './session';
 import {ServerAlreadyAdded} from '../../model/errors';
 
@@ -44,6 +44,15 @@ export interface ProxyGridAccountState {
 }
 
 /** The subset of the server repository the account needs. */
+/**
+ * What a Browser Routing route needs a key for: a pinned exit (exit pools API), or the legacy
+ * region key while the pools API is not deployed. Routes never use server-side auto keys, which
+ * the server may move to another exit.
+ */
+export type RouteKeyRequest =
+  | {kind: 'pinned'; exitId: string; location: string}
+  | {kind: 'legacy-region'; location: string};
+
 /** A Browser Routing session key and the exit the server bound it to. */
 export interface RoutingKey {
   accessKey: string;
@@ -53,6 +62,8 @@ export interface RoutingKey {
     exitId: string;
     label: string;
     ipv4: string | null;
+    country: string | null;
+    location: string | null;
     draining: boolean;
   } | null;
   /** The exit id an auto key moved away from (shown once per move), or null. */
@@ -66,6 +77,8 @@ function routingExit(access: VpnKeyAccess): RoutingKey['exit'] {
     exitId: exit.exit_id,
     label: exit.label ?? exit.exit_id,
     ipv4: isIPv4(exit.ipv4) ? exit.ipv4 : null,
+    country: typeof exit.country === 'string' ? exit.country : null,
+    location: typeof exit.location === 'string' ? exit.location : null,
     draining: exit.draining === true,
   };
 }
@@ -311,7 +324,7 @@ export class ProxyGridAccount {
 
   /** The exit an auto key moved away from, the first time this move is seen; else null. */
   private newMigration(
-    selection: ResolvedSelection,
+    selection: RouteKeyRequest,
     m: VpnKeyAccess['migrated_from']
   ): string | null {
     if (!m?.exit_id || !m.at) return null;
@@ -333,7 +346,7 @@ export class ProxyGridAccount {
    * per launch: key creation is rate limited per day.
    */
   async routingKey(
-    selection: ResolvedSelection,
+    selection: RouteKeyRequest,
     rotate = false
   ): Promise<RoutingKey> {
     const region = selection.location;
@@ -351,9 +364,9 @@ export class ProxyGridAccount {
     if (this.session.state.kind !== 'signedIn') {
       throw new Error('Sign in to ProxyGrid first.');
     }
-    if (selection.kind === 'selector') {
+    if (selection.kind === 'pinned') {
       const access = await this.withAuthRetry(() =>
-        this.api.createSelectorKey(selection.selector, rotate)
+        this.api.createSelectorKey({exit_id: selection.exitId}, rotate)
       );
       return {
         accessKey: access.ssconf_url,

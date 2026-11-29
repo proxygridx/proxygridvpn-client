@@ -238,6 +238,14 @@ const electronBrowserRouting: BrowserRoutingBackend = {
   async stop(id) {
     await invokeJson('BrowserRoutingStop', {id});
   },
+  async addBrowser() {
+    return (
+      await invokeJson<{browser: RoutingBrowser | null}>(
+        'BrowserRoutingAddBrowser',
+        {}
+      )
+    ).browser;
+  },
 };
 
 const electronDesktopIntegration: DesktopIntegration = {

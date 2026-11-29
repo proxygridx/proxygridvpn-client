@@ -24,7 +24,6 @@
 
 import {
   ActiveRegion,
-  KeySelector,
   LocationsResponse,
   regionList,
   VpnStatus,
@@ -60,18 +59,6 @@ export interface RoutingCatalog {
   source: 'pools' | 'regions';
   countries: CatalogCountry[];
 }
-
-/** What the user picked. null at a level means "Auto". */
-export interface RoutingChoice {
-  country: string;
-  location: string | null;
-  exitId: string | null;
-}
-
-/** How to get the session's key. */
-export type ResolvedSelection =
-  | {kind: 'selector'; selector: KeySelector; location: string; label: string}
-  | {kind: 'legacy-region'; region: string; location: string; label: string};
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const LOCATION = /^[a-z0-9-]{2,32}$/;
@@ -188,91 +175,56 @@ export function catalogFromRegions(
   return {source: 'regions', countries};
 }
 
-export class ChoiceError extends Error {}
+/** One exit of the selected country, with its location. */
+export interface CountryExit extends CatalogExit {
+  /** Stable key for assignment: the exit id, or "region:<location>" in the fallback catalog. */
+  key: string;
+  country: string;
+  location: string;
+  locationLabel: string;
+}
+
+export function exitKeyOf(exitId: string | null, location: string): string {
+  return exitId ?? `region:${location}`;
+}
+
+/** Every listed exit of a country, in server order. */
+export function countryExits(
+  catalog: RoutingCatalog,
+  country: string
+): CountryExit[] {
+  const c = catalog.countries.find(x => x.country === country);
+  if (!c) return [];
+  return c.locations.flatMap(l =>
+    l.exits.map(e => ({
+      ...e,
+      key: exitKeyOf(e.id, l.location),
+      country: c.country,
+      location: l.location,
+      locationLabel: l.label,
+    }))
+  );
+}
 
 /**
- * Turns a choice into the key request. A specific exit is pinned; Auto in a location or country
- * asks the server to pick. A choice that is no longer listed or available fails (closed); it is
- * never replaced by another exit.
+ * Auto distribution inside one country: the healthy exit with the fewest current local
+ * assignments, in server order on ties. So browsers get distinct exits while enough exist, then
+ * share fairly (01, 02, 03, 01, 02...). Returns null when the country has no healthy exit.
  */
-export function resolveChoice(
-  catalog: RoutingCatalog,
-  choice: RoutingChoice
-): ResolvedSelection {
-  const country = catalog.countries.find(c => c.country === choice.country);
-  if (!country) throw new ChoiceError('That country is not available.');
-  const location = choice.location
-    ? country.locations.find(l => l.location === choice.location)
-    : undefined;
-  if (choice.location && !location) {
-    throw new ChoiceError(
-      'That location is no longer available. Choose another one.'
-    );
-  }
-  if (catalog.source === 'regions') {
-    // One implicit exit per region: the legacy region key.
-    const l =
-      location ??
-      country.locations.find(x => x.available) ??
-      country.locations[0];
-    if (!l.available)
-      throw new ChoiceError(`${l.label} is unavailable right now.`);
-    return {
-      kind: 'legacy-region',
-      region: l.location,
-      location: l.location,
-      label: l.label,
-    };
-  }
-  if (choice.exitId) {
-    const exit = (location ? [location] : country.locations)
-      .flatMap(l => l.exits.map(e => ({e, l})))
-      .find(x => x.e.id === choice.exitId);
-    if (!exit)
-      throw new ChoiceError(
-        'That exit is no longer available. Choose another exit or Auto.'
-      );
-    if (!exit.e.available) {
-      throw new ChoiceError(
-        'This exit is unavailable right now. Choose another exit or Auto.'
-      );
+export function pickExit(
+  exits: ReadonlyArray<CountryExit>,
+  assigned: ReadonlyMap<string, number>,
+  exclude: ReadonlySet<string> = new Set()
+): CountryExit | null {
+  let best: CountryExit | null = null;
+  let bestCount = Infinity;
+  for (const e of exits) {
+    if (!e.available || exclude.has(e.key)) continue;
+    const n = assigned.get(e.key) ?? 0;
+    if (n < bestCount) {
+      best = e;
+      bestCount = n;
     }
-    return {
-      kind: 'selector',
-      selector: {exit_id: exit.e.id as string},
-      location: exit.l.location,
-      label: `${exit.l.label} · ${exit.e.label}`,
-    };
   }
-  if (location) {
-    if (!location.available) {
-      throw new ChoiceError(`${location.label} is unavailable right now.`);
-    }
-    return {
-      kind: 'selector',
-      selector: {location: location.location},
-      location: location.location,
-      label: `${location.label} · Auto`,
-    };
-  }
-  if (!country.available)
-    throw new ChoiceError(`${country.label} is unavailable right now.`);
-  // A country with a single location: Auto in that location (same result, simpler key).
-  if (country.locations.length === 1) {
-    const l = country.locations[0];
-    return {
-      kind: 'selector',
-      selector: {location: l.location},
-      location: l.location,
-      label: `${l.label} · Auto`,
-    };
-  }
-  const first =
-    country.locations.find(l => l.available) ?? country.locations[0];
-  return {
-    kind: 'selector',
-    selector: {country: country.country},
-    location: first.location,
-    label: `${country.label} · Auto`,
-  };
+  return best;
 }

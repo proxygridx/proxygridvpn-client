@@ -155,11 +155,16 @@ export class GatewayClient extends EventEmitter {
   }
 
   /** Starts a gateway for a session; resolves with its port on 127.0.0.1. */
-  async start(session: string, accessKey: string): Promise<number> {
+  async start(
+    session: string,
+    accessKey: string,
+    expectServer?: string
+  ): Promise<number> {
     const r = await this.call<{port: number}>({
       op: 'start',
       session,
       accessKey,
+      expectServer,
     });
     return r.port;
   }
