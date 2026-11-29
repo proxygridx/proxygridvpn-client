@@ -334,6 +334,7 @@ export class AppRoot extends mixinBehaviors(
             localize="[[localize]]"
             servers="[[servers]]"
             account="[[proxyGridAccount]]"
+            language="[[language]]"
             mode="[[homeMode]]"
             busy="[[proxyGridBusy]]"
           >

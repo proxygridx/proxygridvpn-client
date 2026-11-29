@@ -24,6 +24,7 @@ import {
 } from '../../app/proxygrid/account';
 import {formatBytes, regionLabel, regionList} from '../../app/proxygrid/api';
 import type {BrowserRoutingController} from '../../app/proxygrid/browser_routing';
+import {freeNotice, vpnPageUrl} from '../../app/proxygrid/free_activation';
 import './browser_routing_panel';
 import {ServerConnectionState} from '../servers_view/server_connection_indicator';
 import type {ServerListItem} from '../servers_view/server_list_item';
@@ -62,6 +63,8 @@ export class HomeView extends LitElement {
   /** Desktop only: Browser Routing (managed browsers on ProxyGrid routes). */
   @property({attribute: false})
   browserRouting: BrowserRoutingController | null = null;
+  /** The app's language code, for the website links (Vietnamese pages under /vi/). */
+  @property({type: String}) language = 'en';
 
   @state() private email = '';
   @state() private password = '';
@@ -412,6 +415,16 @@ export class HomeView extends LitElement {
       color: var(--outline-text-color);
       font-size: 0.875rem;
     }
+    .free-notice {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .free-notice .action {
+      font-weight: 600;
+    }
     .alert {
       border-radius: var(--grid-radius-md);
       padding: 10px 12px;
@@ -475,8 +488,8 @@ export class HomeView extends LitElement {
     if (session.kind === 'signedOut') return this.renderSignIn();
     if (session.kind === 'challenge')
       return this.renderChallenge(session.challenge);
-    return html`${this.renderConnect()} ${this.renderRegions()}
-    ${this.renderUsage()}
+    return html`${this.renderFreeNotice()} ${this.renderConnect()}
+    ${this.renderActionError()} ${this.renderRegions()} ${this.renderUsage()}
     ${this.browserRouting && this.account?.status
       ? html`<browser-routing-panel
           .controller=${this.browserRouting}
@@ -485,6 +498,37 @@ export class HomeView extends LitElement {
         ></browser-routing-panel>`
       : nothing}
     ${this.renderAccountRow(session.email)}`;
+  }
+
+  /** Free-plan activation state from GET /vpn/status; nothing for paid plans or old backends. */
+  private renderFreeNotice() {
+    const n = freeNotice(this.account?.status);
+    if (!n) return nothing;
+    return html`<div class="alert free-notice" role="status">
+      <span>${n.messageKey ? this.t(n.messageKey, n.message) : n.message}</span>
+      <a
+        class="action"
+        href=${n.url ?? vpnPageUrl(this.language)}
+        target="_blank"
+        rel="noopener"
+        >${this.t(n.buttonKey, n.button)}</a
+      >
+    </div>`;
+  }
+
+  /** The last failed action: the server's message, and its action link when it sent one. */
+  private renderActionError() {
+    const a = this.account;
+    // Without a status (or while stale) the usage card shows the error instead.
+    if (!a?.error || !a.status || a.stale) return nothing;
+    return html`<p class="error" role="alert">
+      ${a.error}
+      ${a.errorActionUrl
+        ? html`<a href=${a.errorActionUrl} target="_blank" rel="noopener"
+            >${this.t('proxygridvpn-error-action', 'Open ProxyGrid')}</a
+          >`
+        : nothing}
+    </p>`;
   }
 
   private renderSignIn() {
@@ -616,6 +660,8 @@ export class HomeView extends LitElement {
       this.account?.status,
       this.account?.selectedRegion ?? ''
     );
+    // The server asked to wait (retry_after); the account clears retryAt when the time is up.
+    const waiting = (this.account?.retryAt ?? 0) > Date.now();
     const region = this.account?.selectedRegion
       ? regionLabel(this.account.selectedRegion, this.account.status)
       : '';
@@ -647,7 +693,7 @@ export class HomeView extends LitElement {
         aria-label=${connected
           ? this.t('proxygridvpn-disconnect', 'Disconnect')
           : this.t('proxygridvpn-connect', 'Connect')}
-        ?disabled=${(overQuota && !connected) || pending}
+        ?disabled=${((overQuota || waiting) && !connected) || pending}
         @click=${() =>
           emit(this, connected ? 'ProxyGridDisconnect' : 'ProxyGridConnect')}
       >
@@ -832,12 +878,37 @@ export class HomeView extends LitElement {
     </div>`;
   }
 
+  private resetInstallationId = () => {
+    const ok = window.confirm(
+      this.t(
+        'proxygridvpn-installation-id-confirm',
+        'Reset the installation ID? This app gets a new random ID. It is used only to prevent abuse of the Free plan and is not linked to your device hardware.'
+      )
+    );
+    if (ok) emit(this, 'ProxyGridResetInstallationId');
+  };
+
   private renderAccountRow(email: string) {
     return html`<div class="row-actions">
       <span class="sub">${email}</span>
-      <button class="link" @click=${() => emit(this, 'ProxyGridSignOut')}>
-        ${this.t('proxygridvpn-sign-out', 'Sign out')}
-      </button>
+      <span class="links">
+        <button
+          class="link"
+          title=${this.t(
+            'proxygridvpn-installation-id-help',
+            'A random ID used only to prevent abuse of the Free plan. Resetting it creates a new one.'
+          )}
+          @click=${this.resetInstallationId}
+        >
+          ${this.t(
+            'proxygridvpn-installation-id-reset',
+            'Reset installation ID'
+          )}
+        </button>
+        <button class="link" @click=${() => emit(this, 'ProxyGridSignOut')}>
+          ${this.t('proxygridvpn-sign-out', 'Sign out')}
+        </button>
+      </span>
     </div>`;
   }
 }

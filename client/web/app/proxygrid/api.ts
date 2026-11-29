@@ -17,6 +17,8 @@
  * ProxyGrid repository). Shapes mirror the backend responses exactly.
  */
 
+import {INSTALLATION_ID_HEADER} from './installation_id';
+
 export const DEFAULT_API_BASE = 'https://api.proxygrid.net';
 
 /** The regions ProxyGrid plans to serve, in display order. */
@@ -59,6 +61,25 @@ export interface VpnStatus {
   regions: VpnRegionStatus[];
   reactivated: boolean;
   queued_plan: {plan: string; period_start: string; period_end: string} | null;
+  /** Free-plan activation. Absent on backends without it: treat as nothing to do. */
+  free?: FreeStatus;
+  /** Present only once route limits are enforced. */
+  limits?: {routes?: number; exit_selection?: string};
+}
+
+export type FreeState =
+  | 'active'
+  | 'email_required'
+  | 'phone_required'
+  | 'claimed_elsewhere'
+  | 'restricted'
+  | 'not_needed';
+
+export interface FreeStatus {
+  state: FreeState | string;
+  /** Optional server text and link, used for states this build doesn't know. */
+  message?: string;
+  action_url?: string;
 }
 
 /** The exit a key is bound to (exit pools API v1). */
@@ -154,7 +175,11 @@ export class ProxyGridApiError extends Error {
     readonly status: number,
     message: string,
     /** The backend's machine-readable error code, e.g. "client_not_allowed". */
-    readonly code?: string
+    readonly code?: string,
+    /** A ProxyGrid page that resolves the error (verify, recover, appeal), when the server sent one. */
+    readonly actionUrl?: string,
+    /** Seconds to wait before trying again (rate limits), from the body or Retry-After. */
+    readonly retryAfter?: number
   ) {
     super(message);
     this.name = 'ProxyGridApiError';
@@ -167,12 +192,44 @@ export class ProxyGridApiError extends Error {
 
 type FetchFn = typeof fetch;
 
+/** The only request that carries the installation ID (Free plan protection contract). */
+const INSTALLATION_ID_PATHS = new Set(['/vpn/keys']);
+
+/** True for https pages on proxygrid.net (or a subdomain), the only action links the app opens. */
+export function isProxyGridPage(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return (
+      u.protocol === 'https:' &&
+      (u.hostname === 'proxygrid.net' || u.hostname.endsWith('.proxygrid.net'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function retryAfterSeconds(
+  fromBody: unknown,
+  response: Response
+): number | undefined {
+  const header = response.headers?.get?.('Retry-After');
+  const n =
+    typeof fromBody === 'number'
+      ? fromBody
+      : header && /^\d+$/.test(header.trim())
+        ? Number(header.trim())
+        : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : undefined;
+}
+
 export class ProxyGridApi {
   constructor(
     private readonly getIdToken: () => Promise<string | null>,
     private readonly base: string = DEFAULT_API_BASE,
     private readonly fetchFn: FetchFn = (...args) => fetch(...args),
-    private readonly timeoutMs = 15000
+    private readonly timeoutMs = 15000,
+    /** The installation ID, sent only on POST /vpn/keys (see INSTALLATION_ID_PATHS). */
+    private readonly installationId?: () => string | null
   ) {}
 
   private async request<T>(
@@ -186,6 +243,10 @@ export class ProxyGridApi {
       const token = await this.getIdToken();
       if (!token) throw new ProxyGridApiError(401, 'Not signed in.');
       headers.Authorization = `Bearer ${token}`;
+    }
+    if (method === 'POST' && INSTALLATION_ID_PATHS.has(path)) {
+      const id = this.installationId?.();
+      if (id) headers[INSTALLATION_ID_HEADER] = id;
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -213,12 +274,19 @@ export class ProxyGridApi {
       // Non-JSON body; handled below.
     }
     if (!response.ok) {
+      // Two error shapes: {error: "<message>", code} (pools API) and
+      // {error: {code, message, action_url?, retry_after?}} (Free plan, client_not_allowed).
       const obj = (json ?? {}) as {
         error?: unknown;
         message?: unknown;
         code?: unknown;
       };
-      const nested = (obj.error ?? {}) as {message?: unknown; code?: unknown};
+      const nested = (obj.error ?? {}) as {
+        message?: unknown;
+        code?: unknown;
+        action_url?: unknown;
+        retry_after?: unknown;
+      };
       const msg =
         typeof obj.error === 'string'
           ? obj.error
@@ -233,7 +301,18 @@ export class ProxyGridApi {
           : typeof nested.code === 'string'
             ? nested.code
             : undefined;
-      throw new ProxyGridApiError(response.status, msg, code);
+      const actionUrl =
+        typeof nested.action_url === 'string' &&
+        isProxyGridPage(nested.action_url)
+          ? nested.action_url
+          : undefined;
+      throw new ProxyGridApiError(
+        response.status,
+        msg,
+        code,
+        actionUrl,
+        retryAfterSeconds(nested.retry_after, response)
+      );
     }
     return json as T;
   }

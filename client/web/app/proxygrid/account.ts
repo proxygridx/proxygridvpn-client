@@ -25,6 +25,7 @@ import {
 } from './api';
 import {userMessage} from './errors';
 import {isIPv4} from './exits';
+import {awaitingVerification} from './free_activation';
 import {ProxyGridSession, SessionState} from './session';
 import {ServerAlreadyAdded} from '../../model/errors';
 
@@ -41,7 +42,18 @@ export interface ProxyGridAccountState {
   serverId: string | null;
   /** True while the status is older than one refresh interval (offline, API down). */
   stale: boolean;
+  /** A ProxyGrid page that resolves `error` (verify, recover, appeal), from the server. */
+  errorActionUrl: string | null;
+  /** Until when the server asked not to try again (retry_after), as a timestamp in ms. */
+  retryAt: number | null;
 }
+
+/** Errors that depend on the Free-plan state: the status is re-read after them. */
+const FREE_PLAN_CODES = new Set([
+  'email_verification_required',
+  'free_entitlement_claimed',
+  'account_restricted',
+]);
 
 /** The subset of the server repository the account needs. */
 /**
@@ -111,6 +123,7 @@ export class ProxyGridAccount {
   private lastStatusAt = 0;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private inflight: Promise<void> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly session: ProxyGridSession,
@@ -130,6 +143,8 @@ export class ProxyGridAccount {
       selectedRegion: region,
       serverId: null,
       stale: false,
+      errorActionUrl: null,
+      retryAt: null,
     };
     session.onChange(s => {
       this.update({session: s});
@@ -214,6 +229,7 @@ export class ProxyGridAccount {
             status,
             activeRegions,
             error: null,
+            errorActionUrl: null,
             stale: false,
             serverId: this.findServerForRegion(this.state.selectedRegion),
           });
@@ -221,7 +237,12 @@ export class ProxyGridAccount {
           const stale =
             this.now() - this.lastStatusAt > STATUS_REFRESH_MS * 2 ||
             !this.state.status;
-          this.update({error: errorMessage(e), stale});
+          this.update({
+            error: errorMessage(e),
+            errorActionUrl:
+              e instanceof ProxyGridApiError ? (e.actionUrl ?? null) : null,
+            stale,
+          });
         } finally {
           this.update({loading: false});
           this.inflight = null;
@@ -233,7 +254,47 @@ export class ProxyGridAccount {
 
   /** Shows an error (for example a failed sign-in) in the ProxyGrid tab. */
   reportError(message: string | null) {
-    this.update({error: message});
+    this.update({error: message, errorActionUrl: null});
+  }
+
+  /**
+   * Shows a failed action: the server's message, its action link when it sent one, and its
+   * retry_after, until which connecting is refused locally. Nothing is retried automatically.
+   */
+  reportFailure(e: unknown) {
+    const api = e instanceof ProxyGridApiError ? e : null;
+    const patch: Partial<ProxyGridAccountState> = {
+      error: errorMessage(e),
+      errorActionUrl: api?.actionUrl ?? null,
+    };
+    if (api?.retryAfter) {
+      const retryAt = this.now() + api.retryAfter * 1000;
+      patch.retryAt = retryAt;
+      if (this.retryTimer) clearTimeout(this.retryTimer);
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (this.state.retryAt === retryAt) this.update({retryAt: null});
+      }, api.retryAfter * 1000);
+    }
+    this.update(patch);
+    // Show the current Free-plan state next to the error (a status read, not a retry).
+    if (api?.code && FREE_PLAN_CODES.has(api.code)) void this.refresh();
+  }
+
+  /** Minutes left before the server allows another attempt, or 0. */
+  retryWaitMinutes(): number {
+    const left = (this.state.retryAt ?? 0) - this.now();
+    return left > 0 ? Math.ceil(left / 60000) : 0;
+  }
+
+  /**
+   * Re-reads the status when the user may have just verified on the website (the app window
+   * regained focus or the app resumed). Does nothing unless verification is pending.
+   */
+  recheckVerification(): Promise<void> {
+    return awaitingVerification(this.state.status)
+      ? this.refresh()
+      : Promise.resolve();
   }
 
   selectRegion(region: string) {
@@ -277,6 +338,13 @@ export class ProxyGridAccount {
     const regionStatus = this.state.status?.regions.find(
       r => r.region === region
     );
+    // The server asked to wait (retry_after): don't send another request before then.
+    const wait = this.retryWaitMinutes();
+    if (wait > 0) {
+      throw new Error(
+        `Too many attempts. Try again in ${wait} minute${wait === 1 ? '' : 's'}.`
+      );
+    }
     // A suspended key fails at the dynamic-key fetch; say why up front instead of retrying.
     if (isQuotaBlocked(this.state.status, region)) {
       throw new Error(QUOTA_MESSAGE);

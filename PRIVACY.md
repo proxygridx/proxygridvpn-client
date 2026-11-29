@@ -13,6 +13,7 @@ ProxyGridVPN only connects to systems you choose, plus the update check below.
 | You connect to a server | The VPN server in your access key (your own server, or a ProxyGrid server) | Your network traffic, encrypted with Shadowsocks. |
 | You add an `ssconf://` dynamic key | The web address in that key | A request for the current server settings. |
 | You sign in to a ProxyGrid account (optional) | `cognito-idp.ap-northeast-1.amazonaws.com` (Amazon Cognito, used by ProxyGrid for sign-in) and `api.proxygrid.net` | Your email and a password proof (the password itself never leaves the device), then requests for your plan, usage and access keys. |
+| You get a ProxyGrid access key (signed in) | `api.proxygrid.net` | The app's installation ID (see below) in the `X-PG-Installation-Id` header. It is sent only with this request (`POST /vpn/keys`), never with anything else. |
 | Windows and Linux release builds, every 6 hours | The update address configured at build time (official builds: `proxygrid.net`) | A request for the latest version number. No account or usage data. |
 
 The app does **not** collect analytics. Crash reporting (Sentry) is compiled in only when a
@@ -30,10 +31,30 @@ and iOS, removing the app removes them. On Windows, delete the app's data folder
 uninstalling ([how](docs/windows.md#uninstall)); on macOS, keychain items can be removed in
 Keychain Access.
 
+## Installation ID
+
+On first launch the app creates a random installation ID (a UUID version 4 made from random
+numbers). It is not derived from your hardware, network, advertising ID or any other identifier,
+and it is the same for every account you sign in with on this installation.
+
+- **What it's for:** only to help ProxyGrid prevent abuse of the Free plan (for example, one
+  device creating many free accounts). The server stores only a keyed hash of it, and nothing
+  in the app restricts you based on it.
+- **Where it is kept:** with your access keys, in the operating system's protected storage.
+- **When it is sent:** only as described in the table above, and only when you are signed in to
+  ProxyGrid. If you use only your own servers, it is never sent.
+- **Resetting it:** on the ProxyGrid tab, choose **Reset installation ID**. The app replaces it
+  with a new random ID and keeps no copy of the old one. Reinstalling the app also gives it a new
+  ID on Android and iOS.
+
+Any verification for the Free plan (such as confirming your email) happens on the ProxyGrid
+website, not in the app.
+
 ## Turning things off
 
 - Don't sign in to ProxyGrid, and the app makes no ProxyGrid account requests.
 - Remove a server or sign out to delete its key from the device.
+- Reset the installation ID at any time (ProxyGrid tab > **Reset installation ID**).
 - Turn off automatic update checks on Windows and Linux under **About > Check for updates
   automatically**. When it is off, the app makes no update requests.
 
