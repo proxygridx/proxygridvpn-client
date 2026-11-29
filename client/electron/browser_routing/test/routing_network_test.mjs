@@ -182,28 +182,43 @@ function freePort() {
 }
 
 async function startExit(id, exitIp, country, location) {
-  const port = await freePort();
-  const secret = randomBytes(12).toString('hex');
-  const proc = spawn(
-    process.env.SS_SERVER,
-    [
-      '-listen', `127.0.0.1:${port}`,
-      '-cipher', CIPHER,
-      '-secret', secret,
-      '-outbound-ip', exitIp,
-      '-map', `${TEST_HOST}=127.0.0.1`,
-    ],
-    {stdio: ['ignore', 'ignore', 'pipe']}
-  );
-  proc.stderr.on('data', () => {});
-  await waitForPort(port);
-  const user = Buffer.from(`${CIPHER}:${secret}`).toString('base64url');
-  return {id, port, exitIp, country, location, proc, down: false, key: `ss://${user}@127.0.0.1:${port}`};
+  // Two tries on fresh ports, 30 s each: a just-built .exe can be slow on its first start (the
+  // Windows runner scans it), and a free port can be taken before the server binds it.
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const port = await freePort();
+    const secret = randomBytes(12).toString('hex');
+    const proc = spawn(
+      process.env.SS_SERVER,
+      [
+        '-listen', `127.0.0.1:${port}`,
+        '-cipher', CIPHER,
+        '-secret', secret,
+        '-outbound-ip', exitIp,
+        '-map', `${TEST_HOST}=127.0.0.1`,
+      ],
+      {stdio: ['ignore', 'ignore', 'pipe']}
+    );
+    let log = '';
+    let exited = null;
+    proc.stderr.on('data', d => (log = (log + d).slice(-2000)));
+    proc.on('exit', code => (exited = code));
+    try {
+      await waitForPort(port, 30000, () => exited !== null);
+      const user = Buffer.from(`${CIPHER}:${secret}`).toString('base64url');
+      return {id, port, exitIp, country, location, proc, down: false, key: `ss://${user}@127.0.0.1:${port}`};
+    } catch (e) {
+      kill(proc);
+      lastError = new Error(`exit ${id} (attempt ${attempt}): ${e.message}${exited !== null ? `, server exited with ${exited}` : ''}; server log: ${log.trim().slice(-400) || 'none'}`);
+      note(lastError.message);
+    }
+  }
+  throw lastError;
 }
 
-async function waitForPort(port, timeoutMs = 10000) {
+async function waitForPort(port, timeoutMs = 10000, gaveUp = () => false) {
   const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
+  while (Date.now() < end && !gaveUp()) {
     const ok = await new Promise(resolve => {
       const c = net.connect(port, '127.0.0.1', () => {
         c.destroy();
@@ -396,6 +411,22 @@ function lanAddress() {
 
 // ---------------------------------------------------------------------------------------------
 
+const IP_URLS = ['https://api.ipify.org', 'https://checkip.amazonaws.com'];
+async function retryIp(fn) {
+  let last;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const ip = await fn(IP_URLS[attempt % IP_URLS.length]);
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return ip;
+      last = new Error(`not an IPv4 address: ${String(ip).slice(0, 40)}`);
+    } catch (e) {
+      last = e;
+    }
+    await sleep(2000);
+  }
+  throw last;
+}
+
 async function realServerCheck(gateway) {
   const bin = process.env.OUTLINE_SS_SERVER;
   if (!bin) {
@@ -416,8 +447,10 @@ async function realServerCheck(gateway) {
     await waitForPort(port);
     const user = Buffer.from(`${CIPHER}:${secret}`).toString('base64url');
     await gateway.start('real', `ss://${user}@127.0.0.1:${port}`);
-    const direct = (await (await fetch('https://api.ipify.org')).text()).trim();
-    const viaGateway = await gateway.exitIp('real', 'https://api.ipify.org');
+    // Retried, with a second IP service: the runner's own internet (through the system VPN in
+    // Test F) is not what this checks.
+    const direct = await retryIp(async url => (await (await fetch(url, {signal: AbortSignal.timeout(15000)})).text()).trim());
+    const viaGateway = await retryIp(url => gateway.exitIp('real', url));
     // Hosted runners may leave through more than one NAT address in the same block.
     const sameBlock = viaGateway.split('.').slice(0, 3).join('.') === direct.split('.').slice(0, 3).join('.');
     check(
@@ -464,6 +497,68 @@ function mockLocations(exits) {
   return {countries};
 }
 
+// Standard automation flags (Puppeteer's defaults): CI windows may be hidden or occluded (macOS
+// runners, browsers that ignore --headless), and Chromium would otherwise throttle or background
+// the test page. They change scheduling only, nothing about networking or the route.
+const CHROMIUM_TEST_FLAGS = [
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-backgrounding-occluded-windows',
+  // The test exits reach only the test host, never the internet. Browsers that ship built-in
+  // extensions (Cốc Cốc has five, with service workers) can stall a fresh profile while those
+  // wait on downloads that can't happen here. Real exits have internet; the live test on real
+  // ProxyGrid exits runs the browsers without these flags.
+  '--disable-extensions',
+  '--disable-component-extensions-with-background-pages',
+  '--disable-background-networking',
+  '--disable-default-apps',
+  // No --disable-features here: Chromium keeps only the last such switch, which would undo the
+  // launcher's own --disable-features (prediction, DoH, async DNS).
+];
+
+/**
+ * Makes sure each route's test page is running its script (it reports "load" first). A page
+ * that stays silent is diagnosed over DevTools: its tabs are logged, the test tab is brought to
+ * the front (or opened again), and the page gets one more chance. The page's own requests still
+ * go through the route; DevTools is a direct local connection to the browser.
+ */
+async function ensurePagesRunning(sessionsList, routes, echoPort) {
+  for (const s of sessionsList) {
+    const r = routes.get(s.id);
+    if (!r || r.kind !== 'chromium' || !r.devtoolsPort) continue;
+    const end = Date.now() + 15000;
+    while (Date.now() < end && !rec(r.token).load) await sleep(250);
+    if (rec(r.token).load) continue;
+    const base = `http://127.0.0.1:${r.devtoolsPort}`;
+    let targets = [];
+    try {
+      targets = await (await fetch(`${base}/json/list`)).json();
+    } catch (e) {
+      note(`${s.browserId}/${s.exitId}: page silent after 15 s and DevTools unreachable (${e.message})`);
+      continue;
+    }
+    const summary = targets.map(t => `${t.type}:${String(t.url).replace(/s=[^&]+/, 's=…').slice(0, 80)}`).join(' | ');
+    const page = targets.find(t => t.type === 'page' && String(t.url).includes(r.token));
+    let action;
+    try {
+      if (page) {
+        await fetch(`${base}/json/activate/${page.id}`);
+        action = 'activated the test tab';
+      } else {
+        const url = `http://${TEST_HOST}:${echoPort}/page?s=${r.token}`;
+        await fetch(`${base}/json/new?${encodeURIComponent(url)}`, {method: 'PUT'});
+        action = 'opened the test page in a new tab';
+      }
+    } catch (e) {
+      action = `could not act on the tab (${e.message})`;
+    }
+    const end2 = Date.now() + 20000;
+    while (Date.now() < end2 && !rec(r.token).load) await sleep(250);
+    note(`${s.browserId}/${s.exitId}: test page silent after 15 s; tabs: ${summary || 'none'}; ${action}; ` +
+      (rec(r.token).load ? 'the page then ran' : 'the page still did not run'));
+  }
+}
+
 async function waitTicks(tokens, n, ms = 60000) {
   const end = Date.now() + ms;
   while (Date.now() < end && tokens.some(t => rec(t).ticks.length < n)) await sleep(500);
@@ -500,7 +595,7 @@ async function main() {
     exitIpUrl: `http://${TEST_HOST}:${echoPort}/ip`,
     exitGraceMs: 1000,
     browsers: () => all,
-    extraArgs: b => (b.kind === 'firefox' ? ['-headless'] : ['--headless=new', '--disable-gpu']),
+    extraArgs: b => (b.kind === 'firefox' ? ['-headless'] : ['--headless=new', '--disable-gpu', ...CHROMIUM_TEST_FLAGS]),
   });
   process.env.MOZ_LOG = 'nsHostResolver:5';
   process.env.MOZ_LOG_FILE = path.join(WORK, 'firefox-dns');
@@ -515,12 +610,13 @@ async function main() {
       const token = `t${n}${randomBytes(3).toString('hex')}`;
       const browser = all.find(b => b.id === req.browserId);
       const netlog = path.join(WORK, `netlog-${n}.json`);
+      const devtoolsPort = browser?.kind === 'chromium' ? await freePort() : null;
       const session = await sessions.launch({
         ...req,
         startUrl: `http://${TEST_HOST}:${echoPort}/page?s=${token}`,
-        extraArgs: browser?.kind === 'chromium' ? [`--log-net-log=${netlog}`] : [],
+        extraArgs: browser?.kind === 'chromium' ? [`--log-net-log=${netlog}`, `--remote-debugging-port=${devtoolsPort}`] : [],
       });
-      routes.set(session.id, {token, browserId: req.browserId, netlog, kind: browser?.kind, exitIp: req.expectedExitIp});
+      routes.set(session.id, {token, browserId: req.browserId, netlog, kind: browser?.kind, exitIp: req.expectedExitIp, devtoolsPort});
       return session;
     },
     list: async () => sessions.refreshStats(),
@@ -550,6 +646,7 @@ async function main() {
   const jp = await controller.autoAssign(plan.slice(0, 2));
   check('Japan: two routes launched', jp.errors.length === 0 && live().length === 2, jp.errors.join('; '));
   const jpSessions = live();
+  await ensurePagesRunning(jpSessions, routes, echoPort);
   const jpTokens = jpSessions.map(tokenOf);
   await waitTicks(jpTokens, 3);
   for (const s of jpSessions) {
@@ -566,6 +663,7 @@ async function main() {
   const more = await controller.autoAssign(plan.slice(2, 4));
   check('Korea: the other routes launched', more.errors.length === 0, more.errors.join('; '));
   const kr = live();
+  await ensurePagesRunning(kr, routes, echoPort);
   const krTokens = kr.map(tokenOf);
   const jpTicksAfterSwitch = jpTokens.map(t => rec(t).ticks.length);
   await waitTicks(krTokens, 4);
