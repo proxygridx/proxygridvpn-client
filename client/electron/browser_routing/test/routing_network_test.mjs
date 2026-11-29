@@ -396,6 +396,22 @@ function lanAddress() {
 
 // ---------------------------------------------------------------------------------------------
 
+const IP_URLS = ['https://api.ipify.org', 'https://checkip.amazonaws.com'];
+async function retryIp(fn) {
+  let last;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const ip = await fn(IP_URLS[attempt % IP_URLS.length]);
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return ip;
+      last = new Error(`not an IPv4 address: ${String(ip).slice(0, 40)}`);
+    } catch (e) {
+      last = e;
+    }
+    await sleep(2000);
+  }
+  throw last;
+}
+
 async function realServerCheck(gateway) {
   const bin = process.env.OUTLINE_SS_SERVER;
   if (!bin) {
@@ -416,8 +432,10 @@ async function realServerCheck(gateway) {
     await waitForPort(port);
     const user = Buffer.from(`${CIPHER}:${secret}`).toString('base64url');
     await gateway.start('real', `ss://${user}@127.0.0.1:${port}`);
-    const direct = (await (await fetch('https://api.ipify.org')).text()).trim();
-    const viaGateway = await gateway.exitIp('real', 'https://api.ipify.org');
+    // Retried, with a second IP service: the runner's own internet (through the system VPN in
+    // Test F) is not what this checks.
+    const direct = await retryIp(async url => (await (await fetch(url, {signal: AbortSignal.timeout(15000)})).text()).trim());
+    const viaGateway = await retryIp(url => gateway.exitIp('real', url));
     // Hosted runners may leave through more than one NAT address in the same block.
     const sameBlock = viaGateway.split('.').slice(0, 3).join('.') === direct.split('.').slice(0, 3).join('.');
     check(
@@ -471,6 +489,14 @@ const CHROMIUM_TEST_FLAGS = [
   '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding',
   '--disable-backgrounding-occluded-windows',
+  // The test exits reach only the test host, never the internet. Browsers that ship built-in
+  // extensions (Cốc Cốc has five, with service workers) can stall a fresh profile while those
+  // wait on downloads that can't happen here. Real exits have internet; the live test on real
+  // ProxyGrid exits runs the browsers without these flags.
+  '--disable-extensions',
+  '--disable-component-extensions-with-background-pages',
+  '--disable-background-networking',
+  '--disable-default-apps',
   // No --disable-features here: Chromium keeps only the last such switch, which would undo the
   // launcher's own --disable-features (prediction, DoH, async DNS).
 ];
