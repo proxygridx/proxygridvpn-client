@@ -158,6 +158,7 @@ describe('Free-plan errors', () => {
     [409, 'free_entitlement_claimed'],
     [403, 'account_restricted'],
     [403, 'route_limit_reached'],
+    [403, 'some_future_code'],
   ];
   for (const [status, code] of cases) {
     it(`keeps the server's message, code and action link for ${code}`, async () => {
@@ -175,8 +176,8 @@ describe('Free-plan errors', () => {
       });
       const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);
       const e = await api.createKey('ap-northeast-1').then(
-        () => null,
-        (err: ProxyGridApiError) => err
+        (): ProxyGridApiError | null => null,
+        (err: ProxyGridApiError): ProxyGridApiError | null => err
       );
       expect(e).toEqual(jasmine.any(ProxyGridApiError));
       expect(e!.status).toEqual(status);
@@ -245,7 +246,7 @@ describe('Free-plan errors', () => {
 });
 
 describe('free.state', () => {
-  it('shows the verify notice for email_required and phone_required', () => {
+  it('shows the verify notice for email_required (and phone_required, when it returns)', () => {
     for (const state of ['email_required', 'phone_required']) {
       const n = freeNotice(statusWith({state}));
       expect(n?.message).toEqual('Verify your account to use the Free plan.');
@@ -253,16 +254,43 @@ describe('free.state', () => {
     }
   });
 
-  it('shows nothing for paid, active, unknown states or a backend without `free`', () => {
+  it('shows nothing for paid or active plans, or a backend without `free`', () => {
     expect(freeNotice(statusWith())).toBeNull();
     expect(freeNotice(statusWith({state: 'not_needed'}))).toBeNull();
     expect(freeNotice(statusWith({state: 'active'}))).toBeNull();
-    expect(freeNotice(statusWith({state: 'something_new'}))).toBeNull();
     expect(freeNotice(null)).toBeNull();
     expect(awaitingVerification(statusWith())).toBeFalse();
   });
 
-  it('has notices for claimed_elsewhere and restricted', () => {
+  it('shows an unknown state generically, with the server message and link', () => {
+    const plain = freeNotice(statusWith({state: 'something_new'}));
+    expect(plain?.message).toEqual('Your Free plan needs attention.');
+    expect(plain?.url).toBeNull();
+    const withText = freeNotice(
+      statusWith({
+        state: 'something_new',
+        message: 'Confirm your email address.',
+        action_url: 'https://proxygrid.net/dashboard/vpn/activate?step=email',
+      })
+    );
+    expect(withText?.messageKey).toBeNull();
+    expect(withText?.message).toEqual('Confirm your email address.');
+    expect(withText?.url).toEqual(
+      'https://proxygrid.net/dashboard/vpn/activate?step=email'
+    );
+    const foreign = freeNotice(
+      statusWith({state: 'something_new', action_url: 'https://evil.test/'})
+    );
+    expect(foreign?.url).toBeNull();
+    expect(
+      awaitingVerification(statusWith({state: 'something_new'}))
+    ).toBeFalse();
+  });
+
+  it('has notices for claimed_elsewhere and restricted, without phone wording', () => {
+    expect(
+      freeNotice(statusWith({state: 'claimed_elsewhere'}))?.message
+    ).not.toMatch(/phone/i);
     expect(freeNotice(statusWith({state: 'claimed_elsewhere'}))?.state).toEqual(
       'claimed_elsewhere'
     );

@@ -47,8 +47,8 @@ and it is the same for every account you sign in with on this installation.
   with a new random ID and keeps no copy of the old one. Reinstalling the app also gives it a new
   ID on Android and iOS.
 
-Phone verification for the Free plan happens on the ProxyGrid website, not in the app. The app
-never asks for or sends your phone number.
+Any verification for the Free plan (such as confirming your email) happens on the ProxyGrid
+website, not in the app.
 
 ## Turning things off
 

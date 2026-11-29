@@ -18,7 +18,7 @@
  * Nothing here enforces anything: the server decides.
  */
 
-import {FreeState, VpnStatus} from './api';
+import {FreeState, isProxyGridPage, VpnStatus} from './api';
 
 export const ACTIVATE_PAGE = 'https://proxygrid.net/dashboard/vpn/activate';
 
@@ -29,31 +29,32 @@ export function activateUrl(language: string | null | undefined): string {
 }
 
 export interface FreeNotice {
-  state: FreeState;
-  /** Localization key and English fallback. */
-  messageKey: string;
+  state: string;
+  /** Localization key for `message`, or null when `message` is the server's own text. */
+  messageKey: string | null;
   message: string;
   buttonKey: string;
   button: string;
+  /** A ProxyGrid page the server named for this state, or null for the activation page. */
+  url: string | null;
 }
 
-const NOTICES: Partial<Record<FreeState, Omit<FreeNotice, 'state'>>> = {
-  email_required: {
-    messageKey: 'proxygridvpn-free-verify',
-    message: 'Verify your account to use the Free plan.',
-    buttonKey: 'proxygridvpn-free-verify-button',
-    button: 'Verify account',
-  },
-  phone_required: {
-    messageKey: 'proxygridvpn-free-verify',
-    message: 'Verify your account to use the Free plan.',
-    buttonKey: 'proxygridvpn-free-verify-button',
-    button: 'Verify account',
-  },
+type KnownNotice = Omit<FreeNotice, 'state' | 'url'>;
+
+const VERIFY: KnownNotice = {
+  messageKey: 'proxygridvpn-free-verify',
+  message: 'Verify your account to use the Free plan.',
+  buttonKey: 'proxygridvpn-free-verify-button',
+  button: 'Verify account',
+};
+
+const NOTICES: Partial<Record<FreeState, KnownNotice>> = {
+  email_required: VERIFY,
+  // Not used while phone verification is off; kept so the app needs no update when it returns.
+  phone_required: VERIFY,
   claimed_elsewhere: {
     messageKey: 'proxygridvpn-free-claimed',
-    message:
-      'This phone number is already linked to another ProxyGrid Free plan.',
+    message: 'The Free plan for this account is already claimed elsewhere.',
     buttonKey: 'proxygridvpn-free-claimed-button',
     button: 'See options',
   },
@@ -65,17 +66,37 @@ const NOTICES: Partial<Record<FreeState, Omit<FreeNotice, 'state'>>> = {
   },
 };
 
+const NOTHING_TO_DO = new Set(['active', 'not_needed']);
+
 /**
  * What to show for the Free plan, or null when there is nothing to do: a paid plan
- * (not_needed), an active Free plan, an unknown state, or a backend without the `free` field.
+ * (not_needed), an active Free plan, or a backend without the `free` field. A state this build
+ * doesn't know is shown generically: the server's message when it sends one, and its link.
  */
 export function freeNotice(
   status: VpnStatus | null | undefined
 ): FreeNotice | null {
-  const state = status?.free?.state as FreeState | undefined;
-  if (!state) return null;
-  const n = NOTICES[state];
-  return n ? {state, ...n} : null;
+  const free = status?.free;
+  const state = typeof free?.state === 'string' ? free.state : '';
+  if (!state || NOTHING_TO_DO.has(state)) return null;
+  const serverMessage =
+    typeof free?.message === 'string' && free.message.trim()
+      ? free.message.trim()
+      : null;
+  const serverUrl =
+    typeof free?.action_url === 'string' && isProxyGridPage(free.action_url)
+      ? free.action_url
+      : null;
+  const known = NOTICES[state as FreeState];
+  if (known) return {state, ...known, url: serverUrl};
+  return {
+    state,
+    messageKey: serverMessage ? null : 'proxygridvpn-free-attention',
+    message: serverMessage ?? 'Your Free plan needs attention.',
+    buttonKey: 'proxygridvpn-free-open',
+    button: 'Open ProxyGrid',
+    url: serverUrl,
+  };
 }
 
 /** True while the user has a verification step to finish on the website. */

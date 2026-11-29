@@ -516,10 +516,10 @@ export class HomeView extends LitElement {
     const n = freeNotice(this.account?.status);
     if (!n) return nothing;
     return html`<div class="alert free-notice" role="status">
-      <span>${this.t(n.messageKey, n.message)}</span>
+      <span>${n.messageKey ? this.t(n.messageKey, n.message) : n.message}</span>
       <a
         class="action"
-        href=${activateUrl(this.language)}
+        href=${n.url ?? activateUrl(this.language)}
         target="_blank"
         rel="noopener"
         >${this.t(n.buttonKey, n.button)}</a

@@ -79,6 +79,9 @@ export interface FreeStatus {
   state: FreeState | string;
   phone_masked?: string | null;
   activate_url?: string;
+  /** Optional server text and link, used for states this build doesn't know. */
+  message?: string;
+  action_url?: string;
 }
 
 /** The exit a key is bound to (exit pools API v1). */
