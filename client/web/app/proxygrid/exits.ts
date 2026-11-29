@@ -126,7 +126,6 @@ const REGION_COUNTRY: Record<string, [string, string]> = {
   'ap-northeast-2': ['KR', 'South Korea'],
   'ap-northeast-3': ['JP', 'Japan'],
   'ap-southeast-1': ['SG', 'Singapore'],
-  'eu-central-1': ['DE', 'Germany'],
 };
 
 function regionCountry(region: string, label: string): [string, string] {
