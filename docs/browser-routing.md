@@ -172,4 +172,20 @@ needs a local IPv6 path. The CI test checks that a page cannot reach an IPv6 add
   - Refusal of a non-browser process and of the LAN address.
   - Gateway memory and CPU use.
   - A real `outline-ss-server` exit, compared with the runner's public IP.
-- Live tests against ProxyGrid servers need a test account and are run separately.
+- `.github/workflows/live-browser-routing.yml` is the live test on real ProxyGrid exits. It runs
+  only by hand (workflow_dispatch), one run at a time, signed in to a dedicated test account
+  from the `PG_LIVE_EMAIL` / `PG_LIVE_PASSWORD` repository secrets (masked in logs; pull
+  requests never get them). `client/electron/browser_routing/test/live_routing_test.mjs` uses the
+  real sign-in, account, pools API, controller, launcher and `pg-gateway`, with Chrome, Cốc Cốc,
+  Firefox and Edge driven over their DevTools connections (CDP, WebDriver BiDi):
+  - A: South Korea, Auto Assign, four browsers. Each browser's public IPv4, read inside that
+    browser by two independent sites (api.ipify.org, checkip.amazonaws.com), must equal its
+    exit's registry IPv4; the four must be distinct and in the KR pool. Leak checks on real
+    sites: WebRTC (STUN), IPv6 (an IPv6-only site must fail; a dual-stack site must see the exit
+    IPv4), and DNS (no local lookups in Chromium's net-log or Firefox's resolver log).
+  - D: the test account's own key for one route is revoked. That route must fail and stay
+    blocked with no fallback; the other routes keep their exits.
+  - B: four browsers pinned to two exits share them 2 + 2, each on its pinned exit.
+  - Quota: the account's `used_bytes` grows by the routed traffic (nodes report about every
+    60 seconds).
+  It needs at least four healthy Korean exits (input `min_kr_exits`).

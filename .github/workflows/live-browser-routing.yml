@@ -1,0 +1,175 @@
+# Live Browser Routing test on real ProxyGrid exits: tests A, B and D plus quota accounting, with
+# real browsers (Chrome, Cốc Cốc, Firefox, Edge) and the main-branch launcher and pg-gateway.
+#
+# Manual only (workflow_dispatch): it signs in to a dedicated ProxyGrid test account from the
+# PG_LIVE_EMAIL / PG_LIVE_PASSWORD repository secrets, so it never runs for pull requests (fork
+# PRs get no secrets anyway). The email and every access key are masked in the logs. Test D
+# revokes one of the test account's own keys; no other account is touched.
+name: ProxyGridVPN / Browser Routing live test
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Runner OS
+        type: choice
+        options: [windows, macos, both]
+        default: windows
+      min_kr_exits:
+        description: Minimum healthy KR exits required to run (test A needs 4)
+        default: '4'
+
+permissions:
+  contents: read
+
+# One live run at a time: runs share the test account's keys, and test D revokes one of them.
+concurrency:
+  group: browser-routing-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Live routing on real KR exits (${{ matrix.os }})
+    if: github.repository == 'proxygridx/proxygridvpn-client'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: ${{ fromJSON(inputs.os == 'both' && '["windows-2022","macos-15"]' || inputs.os == 'macos' && '["macos-15"]' || '["windows-2022"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      GOTOOLCHAIN: local
+      COCCOC_WIN_URL: https://files2.coccoc.com/browser/x64/coccoc_standalone_en.exe
+      COCCOC_MAC_URL: https://files2.coccoc.com/browser/mac/coccoc.dmg
+      COCCOC_WIN_SIGNER: 'CN=Coc Coc Company Limited,.*SERIALNUMBER=0102963440'
+      COCCOC_MAC_TEAM_ID: 477H9TWJ76
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Cốc Cốc (Windows, signature checked)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'coccoc_setup.exe'
+          Invoke-WebRequest -Uri $env:COCCOC_WIN_URL -OutFile $file -UseBasicParsing
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+          $sig = Get-AuthenticodeSignature $file
+          Write-Host "installer: $env:COCCOC_WIN_URL"
+          Write-Host "  size: $((Get-Item $file).Length) bytes  SHA-256: $hash"
+          Write-Host "  signature: $($sig.Status)  signer: $($sig.SignerCertificate.Subject)"
+          Write-Host "  issuer: $($sig.SignerCertificate.Issuer)  thumbprint: $($sig.SignerCertificate.Thumbprint)"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch $env:COCCOC_WIN_SIGNER) {
+            throw 'The installer is not validly signed by Cốc Cốc. Not running it.'
+          }
+          $p = Start-Process -FilePath $file -ArgumentList '/silent', '/install' -PassThru
+          $exe = $null
+          $deadline = (Get-Date).AddMinutes(8)
+          do {
+            Start-Sleep -Seconds 5
+            $exe = @(
+              "$env:ProgramFiles\CocCoc\Browser\Application\browser.exe",
+              "${env:ProgramFiles(x86)}\CocCoc\Browser\Application\browser.exe",
+              "$env:LOCALAPPDATA\CocCoc\Browser\Application\browser.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          } until ($exe -or (Get-Date) -gt $deadline)
+          if (-not $exe) { throw 'Cốc Cốc was not installed within 8 minutes.' }
+          # The installer may open the browser; close it so the test starts clean.
+          Start-Sleep -Seconds 10
+          Get-Process -Name browser -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $bsig = Get-AuthenticodeSignature $exe
+          Write-Host "installed: $exe  version: $((Get-Item $exe).VersionInfo.ProductVersion)"
+          Write-Host "  signature: $($bsig.Status)  signer: $($bsig.SignerCertificate.Subject)"
+          if ($bsig.Status -ne 'Valid' -or $bsig.SignerCertificate.Subject -notmatch $env:COCCOC_WIN_SIGNER) {
+            throw 'The installed browser is not validly signed by Cốc Cốc.'
+          }
+
+      - name: Install Cốc Cốc (macOS, signature checked)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/coccoc.dmg"
+          curl -fsSL --retry 3 -o "$file" "$COCCOC_MAC_URL"
+          echo "installer: $COCCOC_MAC_URL"
+          echo "  size: $(stat -f %z "$file") bytes  SHA-256: $(shasum -a 256 "$file" | cut -d' ' -f1)"
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$file" >/dev/null
+          app=$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)
+          echo "  app in image: $app"
+          codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority)=' || true
+          # Deep check of every nested signature. Not --strict: Cốc Cốc's own image ships Finder
+          # metadata on one helper (app_mode_loader), which --strict reports as detritus.
+          codesign --verify --deep "$app"
+          if ! codesign -dv --verbose=2 "$app" 2>&1 | grep -qx "TeamIdentifier=$COCCOC_MAC_TEAM_ID" ||
+             ! codesign -dv --verbose=2 "$app" 2>&1 | grep -E "^Authority=Developer ID Application: .*\\($COCCOC_MAC_TEAM_ID\\)$"; then
+            echo 'The app is not signed with Cốc Cốc'"'"'s Developer ID. Not installing it.'; exit 1
+          fi
+          spctl --assess --type execute -vv "$app" 2>&1 || echo '  (Gatekeeper assessment above is informational)'
+          sudo ditto "$app" "/Applications/$(basename "$app")"
+          hdiutil detach "$mnt" >/dev/null
+          installed="/Applications/$(basename "$app")"
+          exe="$installed/Contents/MacOS/$(defaults read "$installed/Contents/Info.plist" CFBundleExecutable)"
+          echo "installed: $exe  version: $(defaults read "$installed/Contents/Info.plist" CFBundleShortVersionString)"
+
+      - name: Build pg-gateway and the app modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          go build -trimpath -o "$RUNNER_TEMP/bin/pg-gateway$ext" ./client/go/outline/cmd/pg-gateway
+          echo "PG_GATEWAY=$RUNNER_TEMP/bin/pg-gateway$ext" >> "$GITHUB_ENV"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx tsc --outDir "$RUNNER_TEMP/br" --rootDir client --module commonjs \
+            --moduleResolution node --target es2022 --lib es2022,dom --esModuleInterop \
+            --skipLibCheck --types node \
+            client/electron/browser_routing/browsers.ts \
+            client/electron/browser_routing/gateway_client.ts \
+            client/electron/browser_routing/sessions.ts \
+            client/web/app/proxygrid/browser_routing.ts \
+            client/web/app/proxygrid/account.ts \
+            client/web/app/proxygrid/session.ts \
+            client/web/app/proxygrid/cognito.ts
+          # account.ts -> model/errors -> @outline/infrastructure/custom_error (TypeScript source).
+          npx tsc --outDir "$RUNNER_TEMP/br/node_modules/@outline/infrastructure" --module commonjs \
+            --target es2022 --lib es2022 --skipLibCheck infrastructure/custom_error.ts
+          echo "BR_JS=$RUNNER_TEMP/br" >> "$GITHUB_ENV"
+
+      - name: Live test (tests A, D, B and quota)
+        shell: bash
+        env:
+          PG_LIVE_EMAIL: ${{ secrets.PG_LIVE_EMAIL }}
+          PG_LIVE_PASSWORD: ${{ secrets.PG_LIVE_PASSWORD }}
+          PROXYGRID_COGNITO_REGION: ${{ vars.PROXYGRID_COGNITO_REGION }}
+          PROXYGRID_USER_POOL_ID: ${{ vars.PROXYGRID_USER_POOL_ID }}
+          PROXYGRID_USER_POOL_CLIENT_ID: ${{ vars.PROXYGRID_USER_POOL_CLIENT_ID }}
+          BROWSERS: chrome,coccoc,firefox,edge
+          REQUIRE_BROWSERS: chrome,coccoc,firefox,edge
+          MIN_KR_EXITS: ${{ inputs.min_kr_exits }}
+          RESULTS: ${{ runner.temp }}/browser-routing-live.json
+        run: |
+          set -euo pipefail
+          if [ -z "$PG_LIVE_EMAIL" ] || [ -z "$PG_LIVE_PASSWORD" ]; then
+            echo 'PG_LIVE_EMAIL / PG_LIVE_PASSWORD secrets are not set.'; exit 1
+          fi
+          echo "::add-mask::$PG_LIVE_EMAIL"
+          node client/electron/browser_routing/test/live_routing_test.mjs
+
+      - name: Upload results (exit and measured IPs only; no account data)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-routing-live-${{ matrix.os }}
+          path: ${{ runner.temp }}/browser-routing-live.json
+          retention-days: 14
