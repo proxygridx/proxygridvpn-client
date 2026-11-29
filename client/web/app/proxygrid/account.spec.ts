@@ -97,13 +97,14 @@ class FakeServers implements AccountServerStore {
   }
 }
 
-function setup(now = 0) {
+function setup(now: number | (() => number) = 0) {
+  const clock = typeof now === 'function' ? now : () => now;
   const cognito = new FakeCognito();
   const storage = new InMemoryStorage();
   const session = new ProxyGridSession(
     cognito as unknown as CognitoClient,
     storage,
-    () => now
+    clock
   );
   const api = jasmine.createSpyObj<ProxyGridApi>('api', [
     'status',
@@ -127,7 +128,7 @@ function setup(now = 0) {
     api,
     servers,
     {get: n => prefs.getItem(n), set: (n, v) => prefs.setItem(n, v)},
-    () => now
+    clock
   );
   return {cognito, storage, session, api, servers, prefs, account};
 }
@@ -492,5 +493,80 @@ describe('ProxyGridAccount', () => {
     expect(disconnected).toEqual([pgId]);
     expect(servers.servers.map(s => s.key)).toEqual(['ss://own-server']);
     expect(session.state.kind).toEqual('signedOut');
+  });
+});
+
+describe('ProxyGridAccount Free-plan errors', () => {
+  it('shows the server message and action link, and refuses to retry before retry_after', async () => {
+    let t = 1_000_000;
+    const {session, account, api} = setup(() => t);
+    await session.signIn('a@b.c', 'pw');
+    await account.refresh();
+    api.createKey.and.rejectWith(
+      new ProxyGridApiError(
+        429,
+        'Too many attempts. Try again in 2 minutes.',
+        'rate_limited',
+        undefined,
+        120
+      )
+    );
+    try {
+      await account.ensureRegionServer();
+      fail('expected a failure');
+    } catch (e) {
+      account.reportFailure(e);
+    }
+    expect(account.current.error).toEqual(
+      'Too many attempts. Try again in 2 minutes.'
+    );
+    expect(account.current.retryAt).toEqual(t + 120_000);
+    // No request is sent while the server asked to wait.
+    t += 30_000;
+    await expectAsync(account.ensureRegionServer()).toBeRejectedWithError(
+      /Try again in 2 minutes/
+    );
+    expect(api.createKey).toHaveBeenCalledTimes(1);
+    t += 91_000;
+    expect(account.retryWaitMinutes()).toEqual(0);
+  });
+
+  it('keeps the action link and re-reads the status after a verification error', async () => {
+    const {session, account, api} = setup();
+    await session.signIn('a@b.c', 'pw');
+    await account.refresh();
+    const before = api.status.calls.count();
+    account.reportFailure(
+      new ProxyGridApiError(
+        403,
+        'Verify your phone number to activate the free 3 GB.',
+        'phone_verification_required',
+        'https://proxygrid.net/dashboard/vpn/activate'
+      )
+    );
+    expect(account.current.errorActionUrl).toEqual(
+      'https://proxygrid.net/dashboard/vpn/activate'
+    );
+    await account.refresh();
+    expect(api.status.calls.count()).toBeGreaterThan(before);
+    // The failed key request itself is never retried.
+    expect(api.createKey).not.toHaveBeenCalled();
+  });
+
+  it('re-reads the status on focus only while verification is pending', async () => {
+    const {session, account, api} = setup();
+    await session.signIn('a@b.c', 'pw');
+    await account.refresh();
+    let n = api.status.calls.count();
+    await account.recheckVerification();
+    expect(api.status.calls.count()).toEqual(n); // no free field: nothing to do
+
+    api.status.and.resolveTo(
+      status({free: {state: 'phone_required', phone_masked: null}})
+    );
+    await account.refresh();
+    n = api.status.calls.count();
+    await account.recheckVerification();
+    expect(api.status.calls.count()).toEqual(n + 1);
   });
 });

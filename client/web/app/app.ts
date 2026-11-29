@@ -22,8 +22,8 @@ import {DesktopIntegration} from './platform';
 import {ProxyGridAccount} from './proxygrid/account';
 import {isProxyGridKey, ProxyGridApi} from './proxygrid/api';
 import {BrowserRoutingController} from './proxygrid/browser_routing';
-import {userMessage} from './proxygrid/errors';
 import {handleHandoffLink, isHandoffLink} from './proxygrid/handoff';
+import {InstallationId} from './proxygrid/installation_id';
 import {ProxyGridSession} from './proxygrid/session';
 import {Settings, SettingsKey, Appearance} from './settings';
 import {Updater} from './updater';
@@ -905,7 +905,8 @@ export class App {
   attachProxyGrid(
     account: ProxyGridAccount,
     session: ProxyGridSession,
-    homeModeStorage: Storage = window.localStorage
+    homeModeStorage: Storage = window.localStorage,
+    installationId?: InstallationId
   ) {
     this.proxyGrid = account;
 
@@ -932,7 +933,7 @@ export class App {
         await fn();
       } catch (e) {
         console.error('ProxyGrid action failed', e);
-        account.reportError(userMessage(e));
+        account.reportFailure(e);
       } finally {
         this.rootEl.proxyGridBusy = false;
       }
@@ -992,9 +993,26 @@ export class App {
       }
     });
 
+    this.rootEl.addEventListener('ProxyGridResetInstallationId', () => {
+      if (!installationId) return;
+      installationId.reset();
+      const key = 'proxygridvpn-installation-id-reset-done';
+      const text = this.localize(key);
+      this.rootEl.showToast(
+        text && text !== key ? text : 'Installation ID reset.',
+        4000
+      );
+    });
+
+    // After the user verifies on the website, pick up the new Free-plan state.
+    window.addEventListener('focus', () => void account.recheckVerification());
+
     // Keep plan, usage and region health current while the app is in the foreground.
     account.start();
-    window.document.addEventListener('resume', () => account.start());
+    window.document.addEventListener('resume', () => {
+      account.start();
+      void account.recheckVerification();
+    });
     window.document.addEventListener('pause', () => account.stop());
   }
 

@@ -32,6 +32,10 @@ import {ProxyGridApi} from './proxygrid/api';
 import {BrowserRoutingController} from './proxygrid/browser_routing';
 import {CognitoClient, CognitoError} from './proxygrid/cognito';
 import {
+  INSTALLATION_ID_STORAGE_NAME,
+  InstallationId,
+} from './proxygrid/installation_id';
+import {
   PROXYGRID_SESSION_STORAGE_NAME,
   ProxyGridSession,
 } from './proxygrid/session';
@@ -69,6 +73,7 @@ const SECRET_STORAGE_NAMES = [
   'servers_v1',
   'servers',
   PROXYGRID_SESSION_STORAGE_NAME,
+  INSTALLATION_ID_STORAGE_NAME,
 ];
 
 /**
@@ -182,13 +187,18 @@ export function main(platform: OutlinePlatform) {
         platform.quitApplication
       );
       const desktop = platform.getDesktopIntegration?.();
-      const {session, account, api} = createProxyGrid(
+      const {session, account, api, installationId} = createProxyGrid(
         environmentVars,
         secretStorage,
         serverRepo,
         desktop ? url => desktop.diagnoseConnection(url) : undefined
       );
-      app.attachProxyGrid(account, session);
+      app.attachProxyGrid(
+        account,
+        session,
+        window.localStorage,
+        installationId
+      );
       if (desktop) app.attachHandoff(session, api, desktop);
       if (desktop?.browserRouting) {
         app.attachBrowserRouting(
@@ -234,15 +244,21 @@ function createProxyGrid(
     diagnose
   );
   const session = new ProxyGridSession(cognito, secretStorage);
+  // Created on first launch, kept with the other secrets in the OS protected storage.
+  const installationId = new InstallationId(secretStorage);
+  installationId.get();
   const api = new ProxyGridApi(
     () => session.getIdToken(),
-    env.PROXYGRID_API_URL || undefined
+    env.PROXYGRID_API_URL || undefined,
+    undefined,
+    undefined,
+    () => installationId.get()
   );
   const account = new ProxyGridAccount(session, api, serverRepo, {
     get: name => window.localStorage.getItem(name),
     set: (name, value) => window.localStorage.setItem(name, value),
   });
-  return {session, account, api};
+  return {session, account, api, installationId};
 }
 
 function onUnexpectedError(error: Error) {
