@@ -308,3 +308,103 @@ describe('free.state', () => {
     );
   });
 });
+
+// Shapes copied from the deployed backend (ProxyGrid 56daa777: handlers/vpn.py status(),
+// lib/vpn/free.py status_block() and error_for()).
+describe('production response shapes', () => {
+  // Typed loosely: the real body has extra plan fields the client ignores.
+  const PROD_STATUS: VpnStatus & {
+    plan: {base_quota_bytes: number; bonus_bytes: number};
+  } = {
+    enabled: true,
+    suspended: false,
+    plan: {
+      id: 'free',
+      name: 'Free',
+      quota_bytes: 3221225472,
+      base_quota_bytes: 3221225472,
+      bonus_bytes: 0,
+      period_start: '2026-11-01T00:00:00Z',
+      period_end: '2026-12-01T00:00:00Z',
+    },
+    used_bytes: 104857600,
+    remaining_bytes: 3116367872,
+    over_quota: false,
+    regions: [
+      {
+        region: 'ap-northeast-2',
+        label: 'Seoul',
+        node_id: 'sel1',
+        node_status: 'active',
+        key: null,
+      },
+    ],
+    free: {state: 'active'},
+    reactivated: false,
+    queued_plan: null,
+  };
+
+  it('an active Free account (no limits field) shows no notice', async () => {
+    const {fn} = mockBackend({
+      'GET /vpn/status': {status: 200, body: PROD_STATUS},
+    });
+    const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);
+    const s = await api.status();
+    expect(s.free?.state).toEqual('active');
+    expect(s.limits).toBeUndefined();
+    expect(freeNotice(s)).toBeNull();
+    expect(awaitingVerification(s)).toBeFalse();
+  });
+
+  it('paid (not_needed) shows no notice; email_required falls back to the VPN page', () => {
+    expect(
+      freeNotice({...PROD_STATUS, free: {state: 'not_needed'}} as VpnStatus)
+    ).toBeNull();
+    const n = freeNotice({
+      ...PROD_STATUS,
+      free: {state: 'email_required'},
+    } as VpnStatus);
+    expect(n?.url).toBeNull(); // status carries no link; the view uses vpnPageUrl()
+    expect(n?.message).toEqual('Verify your account to use the Free plan.');
+  });
+
+  const PROD_ERRORS: Array<[number, string, string, string]> = [
+    [
+      403,
+      'email_verification_required',
+      'Verify your email to use the free plan.',
+      'https://proxygrid.net/login',
+    ],
+    [
+      409,
+      'free_entitlement_claimed',
+      'The free plan for this email is already in use this month.',
+      'https://proxygrid.net/pricing',
+    ],
+    [
+      403,
+      'account_restricted',
+      'Your free plan is temporarily restricted. You can appeal.',
+      'https://proxygrid.net/contact',
+    ],
+  ];
+  for (const [status, code, message, actionUrl] of PROD_ERRORS) {
+    it(`keeps the production ${code} error with its link`, async () => {
+      const {fn} = mockBackend({
+        'POST /vpn/keys': {
+          status,
+          body: {error: {code, message, action_url: actionUrl}},
+        },
+      });
+      const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);
+      const e = (await api
+        .createKey('ap-northeast-2')
+        .catch((err: unknown) => err)) as ProxyGridApiError;
+      expect(e.status).toEqual(status);
+      expect(e.code).toEqual(code);
+      expect(e.message).toEqual(message);
+      expect(e.actionUrl).toEqual(actionUrl);
+      expect(e.retryAfter).toBeUndefined();
+    });
+  }
+});
