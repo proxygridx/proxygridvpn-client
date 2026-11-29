@@ -45,6 +45,7 @@
     "capacitor-plugin-outline": "file:./plugins/capacitor-plugin-outline",
     "cordova-lib": "^13.0.0",
     "core-js": "^3.49.0",
+    "electron-updater": "^6.3.0",
     "regenerator-runtime": "^0.14.1",
     "web-animations-js": "^2.3.2"
   }
