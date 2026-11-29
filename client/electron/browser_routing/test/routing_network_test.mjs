@@ -182,28 +182,43 @@ function freePort() {
 }
 
 async function startExit(id, exitIp, country, location) {
-  const port = await freePort();
-  const secret = randomBytes(12).toString('hex');
-  const proc = spawn(
-    process.env.SS_SERVER,
-    [
-      '-listen', `127.0.0.1:${port}`,
-      '-cipher', CIPHER,
-      '-secret', secret,
-      '-outbound-ip', exitIp,
-      '-map', `${TEST_HOST}=127.0.0.1`,
-    ],
-    {stdio: ['ignore', 'ignore', 'pipe']}
-  );
-  proc.stderr.on('data', () => {});
-  await waitForPort(port);
-  const user = Buffer.from(`${CIPHER}:${secret}`).toString('base64url');
-  return {id, port, exitIp, country, location, proc, down: false, key: `ss://${user}@127.0.0.1:${port}`};
+  // Two tries on fresh ports, 30 s each: a just-built .exe can be slow on its first start (the
+  // Windows runner scans it), and a free port can be taken before the server binds it.
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const port = await freePort();
+    const secret = randomBytes(12).toString('hex');
+    const proc = spawn(
+      process.env.SS_SERVER,
+      [
+        '-listen', `127.0.0.1:${port}`,
+        '-cipher', CIPHER,
+        '-secret', secret,
+        '-outbound-ip', exitIp,
+        '-map', `${TEST_HOST}=127.0.0.1`,
+      ],
+      {stdio: ['ignore', 'ignore', 'pipe']}
+    );
+    let log = '';
+    let exited = null;
+    proc.stderr.on('data', d => (log = (log + d).slice(-2000)));
+    proc.on('exit', code => (exited = code));
+    try {
+      await waitForPort(port, 30000, () => exited !== null);
+      const user = Buffer.from(`${CIPHER}:${secret}`).toString('base64url');
+      return {id, port, exitIp, country, location, proc, down: false, key: `ss://${user}@127.0.0.1:${port}`};
+    } catch (e) {
+      kill(proc);
+      lastError = new Error(`exit ${id} (attempt ${attempt}): ${e.message}${exited !== null ? `, server exited with ${exited}` : ''}; server log: ${log.trim().slice(-400) || 'none'}`);
+      note(lastError.message);
+    }
+  }
+  throw lastError;
 }
 
-async function waitForPort(port, timeoutMs = 10000) {
+async function waitForPort(port, timeoutMs = 10000, gaveUp = () => false) {
   const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
+  while (Date.now() < end && !gaveUp()) {
     const ok = await new Promise(resolve => {
       const c = net.connect(port, '127.0.0.1', () => {
         c.destroy();
