@@ -53,4 +53,46 @@ export interface DesktopIntegration {
   openBrowserLink(url: string): Promise<boolean>;
   /** Why a request to ProxyGrid sign-in or the API failed, or null if it now works. */
   diagnoseConnection(url: string): Promise<string | null>;
+  /** Browser Routing (managed browsers on their own gateways). Undefined where unsupported. */
+  browserRouting?: BrowserRoutingBackend;
+}
+
+export interface RoutingBrowser {
+  id: string;
+  name: string;
+  kind: 'chromium' | 'firefox';
+}
+
+export type RoutingSessionStatus =
+  | 'starting'
+  | 'connected'
+  | 'upstream_down'
+  | 'stopped';
+
+export interface RoutingSession {
+  id: string;
+  browserId: string;
+  browserName: string;
+  region: string;
+  regionLabel: string;
+  exitId: string | null;
+  status: RoutingSessionStatus;
+  exitIp: string | null;
+  bytesUp: number;
+  bytesDown: number;
+  startedAt: number;
+}
+
+export interface BrowserRoutingBackend {
+  browsers(): Promise<RoutingBrowser[]>;
+  launch(req: {
+    browserId: string;
+    region: string;
+    regionLabel: string;
+    exitId: string | null;
+    accessKey: string;
+  }): Promise<RoutingSession>;
+  list(): Promise<RoutingSession[]>;
+  checkExit(id: string): Promise<RoutingSession>;
+  stop(id: string): Promise<void>;
 }

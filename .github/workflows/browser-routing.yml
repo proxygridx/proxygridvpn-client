@@ -1,0 +1,123 @@
+# Copyright 2026 ProxyGrid
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Browser Routing: gateway unit tests on each desktop OS, then real browsers on real packets
+# against local Shadowsocks servers that simulate separate exit IPs (see
+# client/electron/browser_routing/test/routing_network_test.mjs). No account or secret is used.
+name: ProxyGridVPN / Browser Routing
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/browser-routing.yml'
+      - 'client/go/outline/browserrouting/**'
+      - 'client/go/outline/cmd/pg-gateway/**'
+      - 'client/go/outline/cmd/ss-test-server/**'
+      - 'client/electron/browser_routing/**'
+      - 'go.mod'
+      - 'go.sum'
+  push:
+    branches: [main]
+    paths:
+      - 'client/go/outline/browserrouting/**'
+      - 'client/electron/browser_routing/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-routing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  network:
+    name: Browsers on real packets (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Gateway unit tests (peer-process check on this OS)
+        run: go test -count=1 ./client/go/outline/browserrouting/
+
+      - name: Build pg-gateway, ss-test-server and outline-ss-server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          go build -o "$RUNNER_TEMP/bin/pg-gateway$ext" ./client/go/outline/cmd/pg-gateway
+          go build -o "$RUNNER_TEMP/bin/ss-test-server$ext" ./client/go/outline/cmd/ss-test-server
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/Jigsaw-Code/outline-ss-server/cmd/outline-ss-server@v1.9.2
+          echo "PG_GATEWAY=$RUNNER_TEMP/bin/pg-gateway$ext" >> "$GITHUB_ENV"
+          echo "SS_SERVER=$RUNNER_TEMP/bin/ss-test-server$ext" >> "$GITHUB_ENV"
+          echo "OUTLINE_SS_SERVER=$RUNNER_TEMP/bin/outline-ss-server$ext" >> "$GITHUB_ENV"
+
+      - name: Compile the launcher modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx tsc --outDir "$RUNNER_TEMP/br" --module commonjs --moduleResolution node \
+            --target es2022 --esModuleInterop --skipLibCheck --types node \
+            client/electron/browser_routing/browsers.ts \
+            client/electron/browser_routing/gateway_client.ts \
+            client/electron/browser_routing/sessions.ts
+          echo "BR_JS=$RUNNER_TEMP/br" >> "$GITHUB_ENV"
+
+      # macOS routes only 127.0.0.1 on lo0 by default; the simulated exits need their addresses.
+      - name: Add loopback exit addresses (macOS)
+        if: runner.os == 'macOS'
+        run: for i in 11 12 13 14 15; do sudo ifconfig lo0 alias 127.0.0.$i up; done
+
+      - name: Browser versions
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            for p in "C:/Program Files/Google/Chrome/Application/chrome.exe" "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" "C:/Program Files/Mozilla Firefox/firefox.exe"; do
+              [ -f "$p" ] && powershell -NoProfile -Command "(Get-Item '$p').VersionInfo.ProductVersion" | sed "s|^|$(basename "$p"): |"
+            done
+          else
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version || true
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" --version || true
+            "/Applications/Firefox.app/Contents/MacOS/firefox" --version || true
+          fi
+
+      - name: Real-packet browser test
+        env:
+          RESULTS: ${{ runner.temp }}/browser-routing-results.json
+        run: node client/electron/browser_routing/test/routing_network_test.mjs
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-routing-${{ matrix.os }}
+          path: ${{ runner.temp }}/browser-routing-results.json
+          if-no-files-found: ignore

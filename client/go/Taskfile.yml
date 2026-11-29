@@ -49,6 +49,8 @@ tasks:
       # workflow). On other platforms this is a no-op.
       WINRES: '{{if eq .TARGET_OS "windows"}}go tool go-winres make --arch {{.TARGET_ARCH}} --out "{{.TASKFILE_DIR}}/outline/electron/rsrc" --file-version "{{.PROXYGRIDVPN_VERSION | default "0.0.0"}}" --product-version "{{.PROXYGRIDVPN_VERSION | default "0.0.0"}}"{{else}}true{{end}}'
       OUTPUT: '{{.OUT_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/tun2socks{{if eq .TARGET_OS "windows"}}.exe{{end}}'
+      # Browser Routing gateway helper (unprivileged; pure Go on Windows and Linux).
+      OUTPUT_GATEWAY: '{{.OUT_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/pg-gateway{{if eq .TARGET_OS "windows"}}.exe{{end}}'
       # Linux=libbackend.so; Windows=backend.dll
       OUTPUT_LIB: '{{.OUT_DIR}}/{{.TARGET_OS}}-{{.TARGET_ARCH}}/{{if eq .TARGET_OS "linux"}}libbackend.so{{else}}backend.dll{{end}}'
     cmds:
@@ -84,6 +86,10 @@ tasks:
         CC='zig cc -target {{.ZIG_TARGET}}' \
         go build -trimpath -buildmode=c-shared -ldflags="-X=main.version={{.TUN2SOCKS_VERSION}}" -o '{{.OUTPUT_LIB}}' '{{.TASKFILE_DIR}}/outline/electron'
         rm -f '{{.WINRES_DIR}}'/rsrc_windows_*.syso
+      - |
+        set -e
+        GOOS={{.TARGET_OS}} GOARCH={{.TARGET_ARCH}} CGO_ENABLED=0 \
+        go build -trimpath -ldflags="-X=main.version={{.PROXYGRIDVPN_VERSION | default "dev"}}" -o '{{.OUTPUT_GATEWAY}}' '{{.TASKFILE_DIR}}/outline/cmd/pg-gateway'
 
   windows:
     deps: [windows:386]

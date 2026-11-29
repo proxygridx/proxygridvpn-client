@@ -187,6 +187,69 @@ describe('ProxyGridSession', () => {
 });
 
 describe('ProxyGridAccount', () => {
+  describe('routingAccessKey', () => {
+    it('reuses the region key the system VPN already has', async () => {
+      const {session, account, api, servers} = setup();
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      await account.ensureRegionServer();
+      api.createKey.calls.reset();
+      const key = await account.routingAccessKey('ap-northeast-1', null);
+      expect(key).toEqual(servers.servers[0].key);
+      expect(api.createKey).not.toHaveBeenCalled();
+    });
+
+    it('fetches the listed key instead of creating one', async () => {
+      const {session, account, api, servers} = setup();
+      api.status.and.resolveTo(
+        status({
+          regions: [
+            {
+              region: 'ap-northeast-1',
+              label: 'Tokyo',
+              node_id: 'n1',
+              node_status: 'active',
+              key: {key_id: 'k9', region: 'ap-northeast-1', status: 'active'},
+            },
+          ],
+        })
+      );
+      api.keyAccess.and.resolveTo({
+        key: {key_id: 'k9', region: 'ap-northeast-1', status: 'active'},
+        ssconf_url: 'ssconf://api.proxygrid.net/vpn/c/listed',
+      });
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      const key = await account.routingAccessKey('ap-northeast-1', null);
+      expect(key).toEqual('ssconf://api.proxygrid.net/vpn/c/listed');
+      expect(api.keyAccess).toHaveBeenCalledOnceWith('k9');
+      expect(api.createKey).not.toHaveBeenCalled();
+      expect(servers.servers.length).toEqual(0);
+    });
+
+    it('asks for the exit-bound key when an exit is chosen', async () => {
+      const {session, account, api} = setup();
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      await account.routingAccessKey('ap-northeast-1', 'tyo1-b');
+      expect(api.createKey).toHaveBeenCalledOnceWith(
+        'ap-northeast-1',
+        'tyo1-b'
+      );
+    });
+
+    it('refuses when the data allowance is used up', async () => {
+      const {session, account, api} = setup();
+      api.status.and.resolveTo(status({over_quota: true, remaining_bytes: 0}));
+      await session.signIn('a@b.c', 'pw');
+      await account.refresh();
+      await expectAsync(
+        account.routingAccessKey('ap-northeast-1', null)
+      ).toBeRejected();
+      expect(api.createKey).not.toHaveBeenCalled();
+    });
+  });
+
   it('creates a key for the selected region once and reuses it', async () => {
     const {session, account, api, servers} = setup();
     await session.signIn('a@b.c', 'pw');

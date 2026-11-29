@@ -23,6 +23,8 @@ import {
   type ProxyGridAccountState,
 } from '../../app/proxygrid/account';
 import {formatBytes, regionLabel, regionList} from '../../app/proxygrid/api';
+import type {BrowserRoutingController} from '../../app/proxygrid/browser_routing';
+import './browser_routing_panel';
 import {ServerConnectionState} from '../servers_view/server_connection_indicator';
 import type {ServerListItem} from '../servers_view/server_list_item';
 
@@ -57,6 +59,9 @@ export class HomeView extends LitElement {
   @property({type: Object}) account: ProxyGridAccountState | null = null;
   @property({type: String}) mode: HomeMode = 'proxygrid';
   @property({type: Boolean}) busy = false;
+  /** Desktop only: Browser Routing (managed browsers on ProxyGrid routes). */
+  @property({attribute: false})
+  browserRouting: BrowserRoutingController | null = null;
 
   @state() private email = '';
   @state() private password = '';
@@ -471,7 +476,15 @@ export class HomeView extends LitElement {
     if (session.kind === 'challenge')
       return this.renderChallenge(session.challenge);
     return html`${this.renderConnect()} ${this.renderRegions()}
-    ${this.renderUsage()} ${this.renderAccountRow(session.email)}`;
+    ${this.renderUsage()}
+    ${this.browserRouting && this.account?.status
+      ? html`<browser-routing-panel
+          .controller=${this.browserRouting}
+          .localize=${this.localize}
+          .accountVersion=${this.account}
+        ></browser-routing-panel>`
+      : nothing}
+    ${this.renderAccountRow(session.email)}`;
   }
 
   private renderSignIn() {

@@ -13,9 +13,10 @@
 // limitations under the License.
 
 /**
- * Opening ProxyGrid Browser from the desktop app ("Open ProxyGrid Browser" and the sign-in
- * handoff). Only proxygrid-browser://open and well-formed proxygrid-browser://handoff links are
- * ever opened; if no app handles the scheme, the caller shows the download link instead.
+ * Opening ProxyGrid Browser from the desktop app ("Open ProxyGrid Browser", the sign-in
+ * handoff and Browser Routing). Only proxygrid-browser://open, well-formed
+ * proxygrid-browser://handoff links and proxygrid-browser://launch?region= links are ever
+ * opened; if no app handles the scheme, the caller shows the download link instead.
  */
 
 import {BROWSER_DOWNLOAD_URL} from './handoff';
@@ -27,9 +28,18 @@ export {BROWSER_DOWNLOAD_URL};
 const HANDOFF_LINK =
   /^proxygrid-browser:\/\/handoff\?v=1&code=[A-Za-z0-9_-]{43}&sub=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&state=[A-Za-z0-9_-]{22,64}$/;
 
-/** True only for the two kinds of links this app may open in ProxyGrid Browser. */
+const LAUNCH_LINK = /^proxygrid-browser:\/\/launch\?region=[a-z0-9-]{2,32}$/;
+
+/** The link that asks ProxyGrid Browser to open a profile on its own route in a region. */
+export function browserLaunchUrl(region: string): string {
+  return `proxygrid-browser://launch?region=${encodeURIComponent(region)}`;
+}
+
+/** True only for the kinds of links this app may open in ProxyGrid Browser. */
 export function isAllowedBrowserLink(url: string): boolean {
-  return url === OPEN_BROWSER_URL || HANDOFF_LINK.test(url);
+  return (
+    url === OPEN_BROWSER_URL || HANDOFF_LINK.test(url) || LAUNCH_LINK.test(url)
+  );
 }
 
 export interface OpenBrowserDependencies {

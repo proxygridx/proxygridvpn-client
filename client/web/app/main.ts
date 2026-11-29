@@ -29,6 +29,7 @@ import {
 import {OutlinePlatform} from './platform';
 import {ProxyGridAccount} from './proxygrid/account';
 import {ProxyGridApi} from './proxygrid/api';
+import {BrowserRoutingController} from './proxygrid/browser_routing';
 import {CognitoClient, CognitoError} from './proxygrid/cognito';
 import {
   PROXYGRID_SESSION_STORAGE_NAME,
@@ -189,6 +190,13 @@ export function main(platform: OutlinePlatform) {
       );
       app.attachProxyGrid(account, session);
       if (desktop) app.attachHandoff(session, api, desktop);
+      if (desktop?.browserRouting) {
+        app.attachBrowserRouting(
+          new BrowserRoutingController(desktop.browserRouting, account, url =>
+            desktop.openBrowserLink(url)
+          )
+        );
+      }
     },
     e => {
       onUnexpectedError(e);

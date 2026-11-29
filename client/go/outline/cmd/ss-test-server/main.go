@@ -27,6 +27,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,21 @@ var (
 // loop back through the client into this server.
 var outboundIP net.IP
 
+// hostMap resolves names at the server (-map), so a test can use a name that exists only here:
+// if a client resolved it locally instead of sending it through the tunnel, it would fail.
+var hostMap = map[string]string{}
+
+func mapHost(dst string) string {
+	host, port, err := net.SplitHostPort(dst)
+	if err != nil {
+		return dst
+	}
+	if ip, ok := hostMap[strings.ToLower(host)]; ok {
+		return net.JoinHostPort(ip, port)
+	}
+	return dst
+}
+
 func dialer(timeout time.Duration) *net.Dialer {
 	d := &net.Dialer{Timeout: timeout}
 	if outboundIP != nil {
@@ -58,10 +74,24 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8488", "address to listen on (TCP and UDP)")
 	cipher := flag.String("cipher", "chacha20-ietf-poly1305", "AEAD cipher")
 	secret := flag.String("secret", "", "shared secret (required)")
+	outbound := flag.String("outbound-ip", "", "source address for connections to targets (simulates an exit IP)")
+	flag.Func("map", "resolve a name to an address at the server, as name=ip (repeatable)", func(v string) error {
+		name, ip, ok := strings.Cut(v, "=")
+		if !ok || net.ParseIP(ip) == nil {
+			return fmt.Errorf("want name=ip, got %q", v)
+		}
+		hostMap[strings.ToLower(name)] = ip
+		return nil
+	})
 	flag.Parse()
 	if host, _, err := net.SplitHostPort(*listen); err == nil {
 		if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
 			outboundIP = ip
+		}
+	}
+	if *outbound != "" {
+		if outboundIP = net.ParseIP(*outbound); outboundIP == nil {
+			log.Fatalf("invalid -outbound-ip %q", *outbound)
 		}
 	}
 	if *secret == "" {
@@ -154,7 +184,7 @@ func handleTCP(c net.Conn, key *shadowsocks.EncryptionKey) {
 	if err != nil {
 		return
 	}
-	tc, err := dialer(10*time.Second).Dial("tcp", dst)
+	tc, err := dialer(10*time.Second).Dial("tcp", mapHost(dst))
 	if err != nil {
 		return
 	}

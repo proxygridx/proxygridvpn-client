@@ -57,6 +57,23 @@ describe('ProxyGridApi', () => {
     });
   });
 
+  it('posts the exit id only when an exit is chosen', async () => {
+    const {fn, calls} = recordingFetch(201, {
+      key: {key_id: 'k'},
+      ssconf_url: 'ssconf://x',
+    });
+    const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);
+    await api.createKey('ap-northeast-1', 'tyo1-b');
+    await api.createKey('ap-northeast-1');
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      region: 'ap-northeast-1',
+      exit_id: 'tyo1-b',
+    });
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({
+      region: 'ap-northeast-1',
+    });
+  });
+
   it('escapes key ids in paths', async () => {
     const {fn, calls} = recordingFetch(200, {});
     const api = new ProxyGridApi(async () => 't', 'https://api.test', fn);

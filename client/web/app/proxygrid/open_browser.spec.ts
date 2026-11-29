@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import {
+  browserLaunchUrl,
   BROWSER_DOWNLOAD_URL,
   isAllowedBrowserLink,
   OPEN_BROWSER_URL,
@@ -65,5 +66,21 @@ describe('openBrowserLink', () => {
       })
     ).toEqual('rejected');
     expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('allows Browser Routing launch links for a region only', () => {
+    expect(browserLaunchUrl('ap-northeast-1')).toEqual(
+      'proxygrid-browser://launch?region=ap-northeast-1'
+    );
+    expect(isAllowedBrowserLink(browserLaunchUrl('us-east-1'))).toBeTrue();
+    for (const url of [
+      'proxygrid-browser://launch',
+      'proxygrid-browser://launch?region=',
+      'proxygrid-browser://launch?region=US-EAST-1',
+      'proxygrid-browser://launch?region=us-east-1&key=x',
+      'proxygrid-browser://launch?region=../x',
+    ]) {
+      expect(isAllowedBrowserLink(url)).withContext(url).toBeFalse();
+    }
   });
 });

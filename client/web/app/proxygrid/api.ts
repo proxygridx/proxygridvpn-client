@@ -73,6 +73,21 @@ export interface VpnKeyAccess {
 export interface ActiveRegion {
   region: string;
   label: string;
+  /**
+   * The region's selectable exit IPs, when the backend lists them (multi-exit servers). Absent
+   * today: each region then has exactly one exit, its server's address.
+   */
+  exits?: ApiExit[];
+}
+
+/** One exit IP in a region, as GET /vpn/plans lists it. Field names are tolerant on purpose. */
+export interface ApiExit {
+  id: string;
+  public_ip?: string;
+  ip?: string;
+  label?: string;
+  status?: string;
+  healthy?: boolean;
 }
 
 export interface VpnPlan {
@@ -179,8 +194,14 @@ export class ProxyGridApi {
     return this.request('GET', '/vpn/status');
   }
 
-  createKey(region: string): Promise<VpnKeyAccess> {
-    return this.request('POST', '/vpn/keys', {body: {region}});
+  /**
+   * Creates (or, server side, reuses) the user's key for a region. With exitId, the key is bound
+   * to that exit on the server; without it, the server assigns one.
+   */
+  createKey(region: string, exitId?: string): Promise<VpnKeyAccess> {
+    const body: Record<string, string> = {region};
+    if (exitId) body.exit_id = exitId;
+    return this.request('POST', '/vpn/keys', {body});
   }
 
   keyAccess(keyId: string): Promise<VpnKeyAccess> {

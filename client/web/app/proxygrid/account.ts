@@ -278,6 +278,58 @@ export class ProxyGridAccount {
     return id;
   }
 
+  /**
+   * The access key for a Browser Routing session in a region. With exitId null (one exit, or
+   * "Auto"), it reuses the region's key, as the system VPN does; with an exit id, it asks the
+   * backend for the key bound to that exit (one per region and exit, reused server side). Key
+   * creation is rate limited per day, so nothing here creates a key per launch.
+   */
+  async routingAccessKey(
+    region: string,
+    exitId: string | null
+  ): Promise<string> {
+    if (isQuotaBlocked(this.state.status, region)) {
+      throw new Error(QUOTA_MESSAGE);
+    }
+    const regionStatus = this.state.status?.regions.find(
+      r => r.region === region
+    );
+    if (regionStatus?.key?.status === 'suspended_admin') {
+      throw new Error(
+        'VPN access for this account is paused. Contact ProxyGrid support.'
+      );
+    }
+    if (this.session.state.kind !== 'signedIn') {
+      throw new Error('Sign in to ProxyGrid first.');
+    }
+    if (exitId) {
+      const access = await this.withAuthRetry(() =>
+        this.api.createKey(region, exitId)
+      );
+      return access.ssconf_url;
+    }
+    const serverId = this.findServerForRegion(region);
+    const server = serverId
+      ? this.proxyGridServers().find(s => s.id === serverId)
+      : undefined;
+    if (server) return server.key;
+    const keyId =
+      regionStatus?.key && regionStatus.key.status !== 'revoked'
+        ? regionStatus.key.key_id
+        : null;
+    const access = await this.withAuthRetry(async () => {
+      if (keyId) {
+        try {
+          return await this.api.keyAccess(keyId);
+        } catch (e) {
+          if (!(e instanceof ProxyGridApiError && e.status === 404)) throw e;
+        }
+      }
+      return this.api.createKey(region);
+    });
+    return access.ssconf_url;
+  }
+
   /** Signs out and removes every ProxyGrid key from the device. */
   async signOut(disconnect: (serverId: string) => Promise<void>) {
     for (const s of this.proxyGridServers()) {

@@ -66,6 +66,17 @@ export function pathToEmbeddedTun2socksBinary() {
   );
 }
 
+/** The unprivileged Browser Routing gateway helper (client/go/outline/cmd/pg-gateway). */
+export function pathToEmbeddedGatewayBinary() {
+  return path.join(
+    unpackedAppPath(),
+    'output',
+    'client',
+    platformBinaryDir(),
+    IS_WINDOWS ? 'pg-gateway.exe' : 'pg-gateway'
+  );
+}
+
 export function pathToBackendLibrary() {
   return path.join(
     unpackedAppPath(),
