@@ -170,7 +170,7 @@ async function launch() {
         t =>
           t.type === 'page' &&
           t.webSocketDebuggerUrl &&
-          /index\.html/.test(t.url)
+          /\/client\/www\/index[\w-]*\.html/.test(t.url)
       );
       if (page) {
         ws = await connect(page.webSocketDebuggerUrl);
