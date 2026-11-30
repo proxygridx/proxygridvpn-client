@@ -54,7 +54,20 @@ const KEY = crypto.createPrivateKey(
 const WRONG_KEY = crypto.generateKeyPairSync('ed25519').privateKey;
 const PORT = Number(process.env.UPDATE_PORT ?? 8735);
 const DEBUG_PORT = 9341;
-const APPDATA_DIR = path.join(env('APPDATA'), 'ProxyGridVPN');
+// The app's data folder (Electron userData). Found at run time: the folder under %APPDATA% that
+// holds the app's encrypted secret store, so the test never assumes the packaged app's name.
+let APPDATA_DIR = null;
+function findAppDataDir() {
+  const base = env('APPDATA');
+  const hit = fs
+    .readdirSync(base, {withFileTypes: true})
+    .filter(d => d.isDirectory())
+    .map(d => path.join(base, d.name))
+    .find(d => fs.existsSync(path.join(d, 'secrets.v1.json')));
+  if (!hit)
+    throw new Error('could not find the app data folder (secrets.v1.json)');
+  return hit;
+}
 
 const results = [];
 let failed = 0;
@@ -286,11 +299,8 @@ const SEED_LOCAL = {
   proxygrid_routing_country: 'KR',
   proxygrid_region: 'ap-northeast-2',
 };
-const BROWSERS_JSON = path.join(
-  APPDATA_DIR,
-  'browser-routing',
-  'browsers.json'
-);
+const browsersJson = () =>
+  path.join(APPDATA_DIR, 'browser-routing', 'browsers.json');
 const BROWSERS_SEED = JSON.stringify(
   [
     {
@@ -316,8 +326,8 @@ async function snapshot() {
       `JSON.stringify(Object.fromEntries(${JSON.stringify(Object.keys(SEED_LOCAL))}.map(k => [k, localStorage.getItem(k)])))`
     )
   );
-  const browsers = fs.existsSync(BROWSERS_JSON)
-    ? sha(fs.readFileSync(BROWSERS_JSON))
+  const browsers = fs.existsSync(browsersJson())
+    ? sha(fs.readFileSync(browsersJson()))
     : null;
   return {secrets, local, browsers};
 }
@@ -351,11 +361,13 @@ async function main() {
   // Seed user data.
   for (const [name, value] of Object.entries(SEED_SECRETS))
     await invoke('SecretSet', {name, value});
+  APPDATA_DIR = findAppDataDir();
+  console.log(`app data folder: ${APPDATA_DIR}`);
   await evaluate(
     `(${JSON.stringify(SEED_LOCAL)}) && Object.entries(${JSON.stringify(SEED_LOCAL)}).forEach(([k, v]) => localStorage.setItem(k, v))`
   );
-  fs.mkdirSync(path.dirname(BROWSERS_JSON), {recursive: true});
-  fs.writeFileSync(BROWSERS_JSON, BROWSERS_SEED);
+  fs.mkdirSync(path.dirname(browsersJson()), {recursive: true});
+  fs.writeFileSync(browsersJson(), BROWSERS_SEED);
   // Restart N so the app itself loads the seeded server list from its encrypted store. Chromium
   // writes Local Storage to disk with a delay, and launch() force-closes the app: wait first.
   await sleep(8000);
@@ -472,19 +484,32 @@ async function main() {
   // Interrupted download resumes with Range.
   server.dropOnceAt = Math.floor(n1Bytes.length * 0.4);
   setManifest({});
-  await invoke('UpdatesCheck');
+  s = (await invoke('UpdatesCheck')).state;
+  check(
+    'the new manifest is offered again after the failed download',
+    s.phase === 'available',
+    s.phase
+  );
   await invoke('UpdatesDownload');
+  // Wait for this download's own outcome (not the earlier failure).
   s = await waitFor(
     async () => {
       const x = await state();
-      return x.phase === 'failed' || x.phase === 'ready' ? x : null;
+      return (x.phase === 'failed' && x.error?.code === 'download') ||
+        x.phase === 'ready'
+        ? x
+        : null;
     },
     180000,
     'interrupted download'
   );
-  const partial = fs.existsSync(dlDir)
-    ? fs.readdirSync(dlDir).find(f => f.endsWith('.partial'))
-    : null;
+  const partial = await waitFor(
+    () =>
+      fs.existsSync(dlDir) &&
+      fs.readdirSync(dlDir).find(f => f.endsWith('.partial')),
+    5000,
+    'partial file'
+  ).catch(() => null);
   check(
     'an interrupted download stops with a retryable error',
     s.phase === 'failed' && s.error?.code === 'download' && !!partial,
