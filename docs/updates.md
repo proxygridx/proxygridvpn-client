@@ -51,6 +51,9 @@ by itself. **Remind me later** hides a version's notice for 24 hours.
 1. Push the release tag. The Windows release workflow builds, tests and drafts the release, then
    the `update-manifest` job (environment `release-signing`, which requires approval) signs
    `beta.json` (and `stable.json` for a stable release) and attaches them to the draft.
+   If that job was skipped (tag runs up to `proxygridvpn-v1.0.0-beta.5` skipped it whenever
+   SignPath signing was skipped), run the **Sign update manifest** workflow with `reissue` for
+   the tag instead; no re-tag is needed.
 2. Verify and publish the GitHub release.
 3. Run, locally, with your own AWS credentials:
 
