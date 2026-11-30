@@ -118,8 +118,7 @@ jobs:
         shell: bash
         run: |
           npm run action client/electron/build windows -- --arch ${{ matrix.arch }} \
-            --buildMode=release --versionName="${VERSION#proxygridvpn-v}" \
-            --autoUpdateUrl="${{ vars.PROXYGRIDVPN_UPDATE_URL || 'https://proxygrid.net/vpn/download/windows/' }}"
+            --buildMode=release --versionName="${VERSION#proxygridvpn-v}"
       - name: Verify packaged account configuration
         env:
           REQUIRE_ACCOUNT_CONFIG: ${{ github.repository == 'proxygridx/proxygridvpn-client' && (startsWith(github.ref, 'refs/tags/proxygridvpn-v') || github.event_name == 'workflow_dispatch') }}
@@ -228,7 +227,6 @@ jobs:
         run: |
           npm run action client/electron/build windows -- --arch ${{ matrix.arch }} \
             --buildMode=release --versionName="${VERSION#proxygridvpn-v}" \
-            --autoUpdateUrl="${{ vars.PROXYGRIDVPN_UPDATE_URL || 'https://proxygrid.net/vpn/download/windows/' }}" \
             --prepackaged="binaries/${{ matrix.arch }}/app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -395,3 +393,58 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
             --title "ProxyGridVPN ${GITHUB_REF_NAME#proxygridvpn-v}" \
             --notes-file notes.md
+
+  # Signs the in-app update manifest for this release and attaches <channel>.json + .sig to the
+  # draft. Runs in the protected release-signing environment (the only place the signing key
+  # exists). The manifest reaches users only when the coordinator runs
+  # scripts/updates/publish-manifest.sh after publishing the release and verifying the files.
+  update-manifest:
+    name: Sign the in-app update manifest
+    needs: release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/proxygridvpn-v') && needs.release.result == 'success'
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - name: Is in-app updating set up?
+        id: setup
+        run: |
+          if node -e "process.exit(require('./client/electron/updates/public_keys.json').keys.length ? 0 : 1)"; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No update public key is built into this release; no update manifest is signed."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download the draft's installers
+        if: steps.setup.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.exe' --dir dist
+      - name: Sign the manifest
+        if: steps.setup.outputs.enabled == 'true'
+        env:
+          PG_UPDATE_SIGNING_KEY: ${{ secrets.PG_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          v="${GITHUB_REF_NAME#proxygridvpn-v}"
+          channels=beta; [[ "$v" == *-* ]] || channels=stable,beta
+          node scripts/updates/sign-manifest.mjs --version "$v" --assets dist \
+            --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            --channels "$channels" \
+            --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
+            --notes-file "docs/releases/$v.md" --out manifest
+          for f in manifest/*.json; do
+            node scripts/updates/verify-manifest.mjs "$f" "$f.sig" --version "$v"
+          done
+      - name: Attach the manifest to the draft
+        if: steps.setup.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" manifest/* --repo "$GITHUB_REPOSITORY" --clobber

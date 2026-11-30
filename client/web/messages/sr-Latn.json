@@ -121,6 +121,7 @@
   "undo-button-label": "Opozovi",
   "unreachable-server-state": "Nedostupan",
   "update-downloaded": "Preuzeta je ažurirana verzija Outline-a. Instaliraće se kada restartujete ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Verzija {appVersion}",
   "yes": "Da"
 }

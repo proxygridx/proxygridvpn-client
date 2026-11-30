@@ -121,6 +121,7 @@
   "undo-button-label": "Anulați",
   "unreachable-server-state": "Nu poate fi contactat",
   "update-downloaded": "A fost descărcată o versiune actualizată a produsului ProxyGridVPN. Aceasta va fi instalată când reporniți ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versiunea {appVersion}",
   "yes": "Da"
 }

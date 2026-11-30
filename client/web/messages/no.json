@@ -121,6 +121,7 @@
   "undo-button-label": "Angre",
   "unreachable-server-state": "Kan ikke nås",
   "update-downloaded": "En oppdatert versjon av ProxyGridVPN er lastet ned. Den blir installert når du starter ProxyGridVPN på nytt.",
+  "updates-page-title": "Updates",
   "version": "Versjon {appVersion}",
   "yes": "Ja"
 }

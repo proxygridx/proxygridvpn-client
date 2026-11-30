@@ -121,6 +121,7 @@
   "undo-button-label": "Visszavonás",
   "unreachable-server-state": "Nem érhető el",
   "update-downloaded": "Letöltöttük az ProxyGridVPN egy újabb verzióját. Az ProxyGridVPN újraindításakor telepítjük.",
+  "updates-page-title": "Updates",
   "version": "Verzió: {appVersion}",
   "yes": "Igen"
 }

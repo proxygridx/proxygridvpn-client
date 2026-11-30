@@ -121,6 +121,7 @@
   "undo-button-label": "เลิกทำ",
   "unreachable-server-state": "เข้าถึงไม่ได้",
   "update-downloaded": "ดาวน์โหลด ProxyGridVPN เวอร์ชันอัปเดตแล้ว ระบบจะติดตั้งเวอร์ชันดังกล่าวเมื่อคุณรีสตาร์ท ProxyGridVPN",
+  "updates-page-title": "Updates",
   "version": "เวอร์ชัน {appVersion}",
   "yes": "ใช่"
 }

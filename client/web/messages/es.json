@@ -121,6 +121,7 @@
   "undo-button-label": "Deshacer",
   "unreachable-server-state": "No se puede establecer conexión",
   "update-downloaded": "Se ha descargado una versión actualizada de ProxyGridVPN. Se instalará cuando reinicies ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versión {appVersion}",
   "yes": "Sí"
 }

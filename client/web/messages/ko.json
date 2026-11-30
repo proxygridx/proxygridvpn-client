@@ -121,6 +121,7 @@
   "undo-button-label": "실행취소",
   "unreachable-server-state": "연결할 수 없음",
   "update-downloaded": "ProxyGridVPN 업데이트 버전이 다운로드되었습니다. Outline을 다시 시작하면 설치가 시작됩니다.",
+  "updates-page-title": "Updates",
   "version": "버전 {appVersion}",
   "yes": "예"
 }

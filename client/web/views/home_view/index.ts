@@ -32,6 +32,8 @@ import {
 import {locationChoices} from '../../app/proxygrid/location_list';
 import {isStoreBuild, storeSafeUrl} from '../../app/store_rules';
 import './browser_routing_panel';
+import '../updates_view/update_panel';
+import type {UpdateService} from '../../app/updates';
 import {ServerConnectionState} from '../servers_view/server_connection_indicator';
 import type {ServerListItem} from '../servers_view/server_list_item';
 
@@ -69,6 +71,8 @@ export class HomeView extends LitElement {
   /** Desktop only: Browser Routing (managed browsers on ProxyGrid routes). */
   @property({attribute: false})
   browserRouting: BrowserRoutingController | null = null;
+  /** Desktop in-app updates: the update notice at the top of the home screen. */
+  @property({attribute: false}) updates: UpdateService | null = null;
   /** The app's language code, for the website links (Vietnamese pages under /vi/). */
   @property({type: String}) language = 'en';
 
@@ -452,6 +456,13 @@ export class HomeView extends LitElement {
 
   render() {
     return html`<div class="column">
+      ${this.updates
+        ? html`<update-panel
+            variant="banner"
+            .updates=${this.updates}
+            .localize=${this.localize}
+          ></update-panel>`
+        : nothing}
       <div class="tabs" role="tablist">
         ${this.tab('proxygrid', BRAND.platformName)}
         ${this.tab(

@@ -38,7 +38,9 @@ app, so both can be installed at the same time.
    If an adapter is left behind (for example after an interrupted uninstall), open
    **Device Manager > Network adapters**, right-click the TAP-Windows Adapter V9 named
    `proxygrid-tap0`, and choose **Uninstall device**.
-3. To delete saved keys and settings, delete the folders `%APPDATA%\ProxyGridVPN` and `%APPDATA%\net.proxygrid.vpn`.
+3. To delete saved keys and settings, delete the folders `%APPDATA%\Outline` and `%APPDATA%\net.proxygrid.vpn`.
+   (The data folder keeps the name `Outline` from the open-source Outline client that ProxyGridVPN
+   is based on. Updates keep it, so nothing is lost.)
 
 ## Components
 

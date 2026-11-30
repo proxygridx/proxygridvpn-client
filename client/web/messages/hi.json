@@ -121,6 +121,7 @@
   "undo-button-label": "पहले जैसा करें",
   "unreachable-server-state": "सर्वर तक नहीं पहुंचा जा सकता",
   "update-downloaded": "ProxyGridVPN का एक अपडेट किया वर्शन डाउनलोड किया गया है. ProxyGridVPN को रीस्टार्ट करने पर यह इंस्टॉल हो जाएगा.",
+  "updates-page-title": "Updates",
   "version": "वर्शन {appVersion}",
   "yes": "हां"
 }

@@ -121,6 +121,7 @@
   "undo-button-label": "Vrátit zpět",
   "unreachable-server-state": "Nedostupný",
   "update-downloaded": "Byla stažena aktualizovaná verze aplikace ProxyGridVPN. Bude nainstalována, až aplikaci restartujete.",
+  "updates-page-title": "Updates",
   "version": "Verze {appVersion}",
   "yes": "Ano"
 }

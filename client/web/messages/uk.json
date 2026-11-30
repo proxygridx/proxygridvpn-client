@@ -121,6 +121,7 @@
   "undo-button-label": "Відмінити",
   "unreachable-server-state": "Недоступний",
   "update-downloaded": "Завантажено оновлену версію ProxyGridVPN. Щоб установити її, перезапустіть додаток.",
+  "updates-page-title": "Updates",
   "version": "Версія {appVersion}",
   "yes": "Так"
 }

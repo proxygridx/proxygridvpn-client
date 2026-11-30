@@ -1,0 +1,9 @@
+{
+  "comment": "Ed25519 public keys (SPKI DER, base64) that may sign the ProxyGridVPN update manifest. The private key is only in the release-signing environment secret PG_UPDATE_SIGNING_KEY (and the owner's offline backup). Two entries allow key rotation. Empty: in-app updates are off in this build.",
+  "keys": [
+    {
+      "id": "vpn-2026-11",
+      "spki": "MCowBQYDK2VwAyEAu7FyOqrBgkI0t60rGFQsS8jXZ18UpyFBZTv00bmBnO8="
+    }
+  ]
+}

@@ -121,6 +121,7 @@
   "undo-button-label": "Отмяна",
   "unreachable-server-state": "Няма достъп",
   "update-downloaded": "Изтеглена бе актуализирана версия на ProxyGridVPN. Тя ще бъде инсталирана, когато рестартирате ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Версия {appVersion}",
   "yes": "Да"
 }

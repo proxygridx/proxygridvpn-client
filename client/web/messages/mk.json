@@ -121,6 +121,7 @@
   "undo-button-label": "Врати",
   "unreachable-server-state": "Недостапен",
   "update-downloaded": "Преземена е ажурирана верзија на ProxyGridVPN. Ќе се инсталира кога ќе ја рестартирате ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Верзија {appVersion}",
   "yes": "Да"
 }

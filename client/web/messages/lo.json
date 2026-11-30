@@ -121,6 +121,7 @@
   "undo-button-label": "ຍົກເລີກ",
   "unreachable-server-state": "ບໍ່ສາມາດຕິດຕໍ່ໄດ້",
   "update-downloaded": "ດາວໂຫຼດ ProxyGridVPN ເວີຊັນອັບເດດແລ້ວ. ລະບົບຈະຕິດຕັ້ງເວີຊັນດັ່ງກ່າວເມື່ອທ່ານຣີສະຕາດ ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "ເວີຊັນ {appVersion}",
   "yes": "ຕົກລົງ"
 }

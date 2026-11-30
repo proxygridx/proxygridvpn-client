@@ -121,6 +121,7 @@
   "undo-button-label": "Afturkalla",
   "unreachable-server-state": "Ekki er hægt að tengja",
   "update-downloaded": "Uppfærð útgáfa af ProxyGridVPN var sótt. Hún verður sett upp þegar þú endurræsir ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Útgáfa {appVersion}",
   "yes": "Já"
 }

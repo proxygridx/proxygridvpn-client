@@ -62,11 +62,9 @@ export async function main(...parameters) {
   // --prepackaged=<dir>: package an already built (and possibly signed) app directory into the
   // installer without rebuilding or editing its executables. Used by the two-stage release
   // signing workflow (.github/workflows/windows-release.yml).
-  const {
-    autoUpdateProvider = 'generic',
-    autoUpdateUrl,
-    prepackaged,
-  } = minimist(parameters);
+  // In-app updates use our own signed manifest (client/electron/updates), not electron-builder's
+  // publish/latest.yml, so no update URL is built in and no latest.yml is generated.
+  const {prepackaged} = minimist(parameters);
 
   const packaging = ELECTRON_PLATFORM_PACKAGING[platform];
   if (!packaging) {
@@ -80,13 +78,6 @@ export async function main(...parameters) {
   if (buildMode === 'debug') {
     console.warn(
       `WARNING: building "${platform}" in [DEBUG] mode. Do not publish this build!!`
-    );
-  }
-
-  if (buildMode === 'release' && !autoUpdateUrl) {
-    throw new TypeError(
-      "You need to add an electron-builder compliant auto-update url via an 'autoUpdateUrl' flag." +
-        'See here: https://www.electron.build/configuration/publish#publishers'
     );
   }
 
@@ -150,17 +141,11 @@ export async function main(...parameters) {
   // build electron binary
   await electron.build({
     prepackaged: prepackaged ? path.resolve(prepackaged) : undefined,
-    publish: buildMode === 'release' ? 'always' : 'never',
+    publish: 'never',
     targets: Platform[platform.toLocaleUpperCase()].createTarget(),
     config: {
       ...electronConfig,
-      publish: autoUpdateUrl
-        ? {
-            provider: autoUpdateProvider,
-            url: autoUpdateUrl,
-          }
-        : undefined,
-      generateUpdatesFilesForAllChannels: buildMode === 'release',
+      publish: null,
       extraMetadata: {
         ...electronConfig.extraMetadata,
         version: versionName,

@@ -121,6 +121,7 @@
   "undo-button-label": "Отменить",
   "unreachable-server-state": "Недоступен",
   "update-downloaded": "Скачана обновленная версия ProxyGridVPN. Она будет установлена при перезапуске приложения ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Версия {appVersion}",
   "yes": "Да"
 }

@@ -121,6 +121,7 @@
   "undo-button-label": "अन्डू गर्नुहोस्",
   "unreachable-server-state": "कनेक्ट गर्न सकिँदैन",
   "update-downloaded": "ProxyGridVPN को अपडेट गरिएको संस्करण डाउनलोड गरिएको छ। तपाईंले ProxyGridVPN रिस्टार्ट गर्दा उक्त संस्करण इन्स्टल गरिने छ।",
+  "updates-page-title": "Updates",
   "version": "संस्करण {appVersion}",
   "yes": "अँ"
 }

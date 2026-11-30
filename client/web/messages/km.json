@@ -121,6 +121,7 @@
   "undo-button-label": "លែងធ្វើវិញ",
   "unreachable-server-state": "មិនអាចទាក់ទងបាន",
   "update-downloaded": "ជំនាន់ថ្មីរបស់ ProxyGridVPN​ ត្រូវបានទាញយក។ វានឹងធ្វើការដំឡើងដោយស្វ័យប្រវត្តិនៅពេលដែលចាប់ផ្តើមដំណើរការ ProxyGridVPN ឡើងវិញ។",
+  "updates-page-title": "Updates",
   "version": "ជំនាន់ {appVersion}",
   "yes": "បាទ/ចាស"
 }

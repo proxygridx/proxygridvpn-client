@@ -121,6 +121,7 @@
   "undo-button-label": "Urungkan",
   "unreachable-server-state": "Tidak dapat dijangkau",
   "update-downloaded": "Versi ProxyGridVPN paling update telah didownload. Versi ini akan diinstal saat Anda memulai ulang ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versi {appVersion}",
   "yes": "Ya"
 }

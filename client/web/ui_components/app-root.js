@@ -65,6 +65,8 @@ import '../views/root_view/root_navigation';
 // eslint-disable-next-line n/no-missing-import
 import '../views/appearance_view';
 // eslint-disable-next-line n/no-missing-import
+import '../views/updates_view';
+// eslint-disable-next-line n/no-missing-import
 import * as i18n from '@outline/infrastructure/i18n';
 import {AppLocalizeBehavior} from '@polymer/app-localize-behavior/app-localize-behavior.js';
 import {PaperMenuButton} from '@polymer/paper-menu-button/paper-menu-button.js';
@@ -363,8 +365,6 @@ export class AppRoot extends mixinBehaviors(
             localize="[[localize]]"
             root-path="[[rootPath]]"
             version="[[appVersion]]"
-            auto-update-supported="[[autoUpdateSupported]]"
-            auto-update-enabled="[[autoUpdateEnabled]]"
             build="[[appBuild]]"
           ></about-view>
           <language-view
@@ -387,6 +387,11 @@ export class AppRoot extends mixinBehaviors(
             selected-appearance="[[selectedAppearance]]"
             localize="[[localize]]"
           ></appearance-view>
+          <updates-view
+            name="updates"
+            id="updatesView"
+            localize="[[localize]]"
+          ></updates-view>
         </iron-pages>
       </div>
 
@@ -396,6 +401,7 @@ export class AppRoot extends mixinBehaviors(
         show-quit="[[shouldShowQuitButton]]"
         data-collection-page-url="[[_privacyPageUrl(language)]]"
         show-appearance-view="[[showAppearanceView]]"
+        show-updates-view="[[showUpdatesView]]"
       ></root-navigation>
 
       <add-access-key-dialog
@@ -604,13 +610,9 @@ export class AppRoot extends mixinBehaviors(
         type: String,
         value: 'proxygrid',
       },
-      autoUpdateSupported: {
+      showUpdatesView: {
         type: Boolean,
         value: false,
-      },
-      autoUpdateEnabled: {
-        type: Boolean,
-        value: true,
       },
       // Tells AppLocalizeBehavior to bubble its
       // app-localize-resources-loaded event, allowing us listen for it on

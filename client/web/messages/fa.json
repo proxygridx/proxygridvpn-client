@@ -121,6 +121,7 @@
   "undo-button-label": "واگرد",
   "unreachable-server-state": "غیرقابل‌دسترسی",
   "update-downloaded": "نسخه به‌روزرسانی‌شده ProxyGridVPN بارگیری شده است. وقتی ProxyGridVPN را بازراه‌اندازی کردید نصب خواهد شد.",
+  "updates-page-title": "Updates",
   "version": "نسخه {appVersion}",
   "yes": "بله"
 }

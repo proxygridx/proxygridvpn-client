@@ -121,6 +121,7 @@
   "undo-button-label": "Annulla",
   "unreachable-server-state": "Irraggiungibile",
   "update-downloaded": "È stata scaricata una versione aggiornata di ProxyGridVPN. Verrà installata al riavvio di ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versione {appVersion}",
   "yes": "Sì"
 }

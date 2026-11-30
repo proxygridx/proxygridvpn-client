@@ -121,6 +121,7 @@
   "undo-button-label": "Atsaukt",
   "unreachable-server-state": "Nav sasniedzams",
   "update-downloaded": "Tika lejupielādēta atjaunināta lietojumprogrammas ProxyGridVPN versija. Tā tiks instalēta, kad restartēsiet lietojumprogrammu ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versija {appVersion}",
   "yes": "Jā"
 }

@@ -121,6 +121,7 @@
   "undo-button-label": "Cofnij",
   "unreachable-server-state": "Nieosiągalny",
   "update-downloaded": "Pobrano aktualizację aplikacji ProxyGridVPN. Zostanie ona zainstalowana po ponownym uruchomieniu ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Wersja {appVersion}",
   "yes": "Tak"
 }
