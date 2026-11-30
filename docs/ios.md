@@ -37,9 +37,10 @@ extension always get the same version and build number.
   `https://api.proxygrid.net`). Sign-in (Cognito) and everything else use the page as before. The
   simulator job proves it: the app, launched with `-pgSelfTest`, reports `/public/pricing` = 200 and
   an unauthenticated `/vpn/status` = 401 through the native path.
-- **Account deletion** (5.1.1(v)): because accounts can be created through the app's sign-up link,
-  App Review requires a way to start account deletion from the app (a link to a deletion page is
-  enough). This needs a deletion page on proxygrid.net before review; see the checklist.
+- **Account deletion** (5.1.1(v)): accounts can be created through the app's sign-up link, so the
+  app must let users start account deletion. The account row (next to Sign out) links **Delete
+  account** to `https://proxygrid.net/dashboard/account#delete` (`/vi/...` in Vietnamese), on every
+  platform. The page must be live on proxygrid.net before App Review.
 
 ## Signing team
 
@@ -116,8 +117,8 @@ App Store submission and external TestFlight wait for the organization account.
      Functionality; linked; not tracking). No tracking.
    - **Export compliance**: the app uses standard encryption (TLS, Shadowsocks AEAD) only. The app
      declares `ITSAppUsesNonExemptEncryption = false`; confirm that this matches your answer.
-   - **Account deletion page** on proxygrid.net (see "App Store rules" above), linked from the app
-     before submitting for review.
+   - **Account deletion page** `https://proxygrid.net/dashboard/account#delete` must be deployed
+     before submitting for review (the app already links to it).
 6. **App Store Connect API key** at <https://appstoreconnect.apple.com/access/integrations/api> >
    Team Keys > **+**: name `ProxyGridVPN CI`, access **App Manager**. Download
    `AuthKey_<KEY_ID>.p8` (it can be downloaded only once) into `.security-work/ios/`, run

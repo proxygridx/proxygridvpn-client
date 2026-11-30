@@ -30,6 +30,18 @@ export function vpnPageUrl(language: string | null | undefined): string {
   return `https://proxygrid.net/${vi ? 'vi/' : ''}dashboard/vpn`;
 }
 
+/**
+ * The website page where a signed-in user deletes their ProxyGrid account (App Review 5.1.1(v)
+ * requires a way to start account deletion from the app). Signed-out users sign in first and come
+ * back to it.
+ */
+export function accountDeletionUrl(
+  language: string | null | undefined
+): string {
+  const vi = /^vi(\b|[-_])/i.test(language ?? '');
+  return `https://proxygrid.net/${vi ? 'vi/' : ''}dashboard/account#delete`;
+}
+
 export interface FreeNotice {
   state: string;
   /** Localization key for `message`, or null when `message` is the server's own text. */

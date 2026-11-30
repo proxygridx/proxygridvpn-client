@@ -24,7 +24,11 @@ import {
 } from '../../app/proxygrid/account';
 import {formatBytes, regionLabel} from '../../app/proxygrid/api';
 import type {BrowserRoutingController} from '../../app/proxygrid/browser_routing';
-import {freeNotice, vpnPageUrl} from '../../app/proxygrid/free_activation';
+import {
+  accountDeletionUrl,
+  freeNotice,
+  vpnPageUrl,
+} from '../../app/proxygrid/free_activation';
 import {locationChoices} from '../../app/proxygrid/location_list';
 import {isAppleStoreBuild, storeSafeUrl} from '../../app/store_rules';
 import './browser_routing_panel';
@@ -925,6 +929,13 @@ export class HomeView extends LitElement {
             'Reset installation ID'
           )}
         </button>
+        <a
+          class="link"
+          href=${accountDeletionUrl(this.language)}
+          target="_blank"
+          rel="noopener"
+          >${this.t('proxygridvpn-delete-account', 'Delete account')}</a
+        >
         <button class="link" @click=${() => emit(this, 'ProxyGridSignOut')}>
           ${this.t('proxygridvpn-sign-out', 'Sign out')}
         </button>
