@@ -25,6 +25,7 @@ import {
   RoutingBrowserChoice,
 } from '../../app/proxygrid/browser_routing';
 import {userMessage} from '../../app/proxygrid/errors';
+import {flagIcon, flagStyles} from '../../app/proxygrid/flags';
 import type {RoutingSession} from '../../app/proxygrid/routing_types';
 
 const POLL_MS = 3000;
@@ -74,186 +75,200 @@ export class BrowserRoutingPanel extends LitElement {
   private timer: ReturnType<typeof setInterval> | null = null;
   private catalogTimer: ReturnType<typeof setInterval> | null = null;
 
-  static styles = css`
-    :host {
-      display: block;
-    }
-    .card {
-      background: var(--outline-card-background);
-      border: var(--outline-hairline);
-      border-radius: var(--grid-radius-lg);
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .section-title {
-      font-size: 0.6875rem;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--outline-label-color);
-      margin: 0;
-    }
-    p {
-      margin: 0;
-      font-size: 0.8125rem;
-      line-height: 1.45;
-      color: var(--outline-label-color);
-    }
-    label {
-      font-size: 0.8125rem;
-      font-weight: 600;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    select {
-      font: inherit;
-      font-weight: 400;
-      padding: 9px 10px;
-      border-radius: var(--grid-radius-md);
-      border: var(--outline-hairline);
-      background: var(--outline-card-background);
-      color: var(--outline-text-color);
-    }
-    .fixed-exit {
-      font-weight: 400;
-      font-size: 0.875rem;
-      color: var(--outline-text-color);
-    }
-    .btn {
-      font: inherit;
-      font-weight: 600;
-      font-size: 0.9375rem;
-      padding: 11px 16px;
-      border: 0;
-      border-radius: var(--grid-radius-md);
-      background: var(--grid-vpn);
-      color: #fff;
-      cursor: pointer;
-    }
-    .btn[disabled] {
-      opacity: 0.6;
-      cursor: progress;
-    }
-    .small {
-      font: inherit;
-      font-size: 0.8125rem;
-      padding: 6px 10px;
-      border-radius: var(--grid-radius-md);
-      border: var(--outline-hairline);
-      background: transparent;
-      color: var(--outline-text-color);
-      cursor: pointer;
-    }
-    ul {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    li {
-      border: var(--outline-hairline);
-      border-radius: var(--grid-radius-md);
-      padding: 10px 12px;
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 4px 8px;
-      align-items: center;
-    }
-    .name {
-      font-weight: 600;
-      font-size: 0.9375rem;
-    }
-    .meta {
-      font-size: 0.8125rem;
-      color: var(--outline-label-color);
-    }
-    .ip {
-      font-family: var(--outline-mono-font-family, ui-monospace, monospace);
-    }
-    .chip {
-      font-size: 0.75rem;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--grid-surface-inset);
-    }
-    .chip.connected {
-      background: var(--grid-vpn-soft);
-      color: var(--grid-vpn);
-    }
-    .chip.down {
-      background: rgba(220, 38, 38, 0.12);
-      color: #b91c1c;
-    }
-    .actions {
-      display: flex;
-      gap: 6px;
-      justify-content: flex-end;
-    }
-    .error {
-      color: #b91c1c;
-    }
-    .row {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
-    .exits {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .exit {
-      font-size: 0.8125rem;
-      padding: 4px 8px;
-      border-radius: var(--grid-radius-md);
-      border: var(--outline-hairline);
-    }
-    .exit.down {
-      opacity: 0.55;
-      text-decoration: line-through;
-    }
-    .browser-row {
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      gap: 8px;
-      align-items: center;
-      font-size: 0.875rem;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.8125rem;
-    }
-    th,
-    td {
-      text-align: start;
-      padding: 6px 4px;
-      border-bottom: var(--outline-hairline);
-      vertical-align: top;
-    }
-    th {
-      color: var(--outline-label-color);
-      font-weight: 600;
-    }
-    .switch {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.875rem;
-      font-weight: 600;
-      flex-direction: row;
-    }
-    .note {
-      font-size: 0.75rem;
-    }
-  `;
+  static styles = [
+    flagStyles,
+    css`
+      :host {
+        display: block;
+      }
+      .card {
+        background: var(--outline-card-background);
+        border: var(--outline-hairline);
+        border-radius: var(--grid-radius-lg);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .section-title {
+        font-size: 0.6875rem;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--outline-label-color);
+        margin: 0;
+      }
+      p {
+        margin: 0;
+        font-size: 0.8125rem;
+        line-height: 1.45;
+        color: var(--outline-label-color);
+      }
+      label {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .country-pick {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 1rem;
+      }
+      .country-pick select {
+        flex: 1;
+        min-width: 0;
+        font-size: 0.8125rem;
+      }
+      select {
+        font: inherit;
+        font-weight: 400;
+        padding: 9px 10px;
+        border-radius: var(--grid-radius-md);
+        border: var(--outline-hairline);
+        background: var(--outline-card-background);
+        color: var(--outline-text-color);
+      }
+      .fixed-exit {
+        font-weight: 400;
+        font-size: 0.875rem;
+        color: var(--outline-text-color);
+      }
+      .btn {
+        font: inherit;
+        font-weight: 600;
+        font-size: 0.9375rem;
+        padding: 11px 16px;
+        border: 0;
+        border-radius: var(--grid-radius-md);
+        background: var(--grid-vpn);
+        color: #fff;
+        cursor: pointer;
+      }
+      .btn[disabled] {
+        opacity: 0.6;
+        cursor: progress;
+      }
+      .small {
+        font: inherit;
+        font-size: 0.8125rem;
+        padding: 6px 10px;
+        border-radius: var(--grid-radius-md);
+        border: var(--outline-hairline);
+        background: transparent;
+        color: var(--outline-text-color);
+        cursor: pointer;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      li {
+        border: var(--outline-hairline);
+        border-radius: var(--grid-radius-md);
+        padding: 10px 12px;
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 4px 8px;
+        align-items: center;
+      }
+      .name {
+        font-weight: 600;
+        font-size: 0.9375rem;
+      }
+      .meta {
+        font-size: 0.8125rem;
+        color: var(--outline-label-color);
+      }
+      .ip {
+        font-family: var(--outline-mono-font-family, ui-monospace, monospace);
+      }
+      .chip {
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--grid-surface-inset);
+      }
+      .chip.connected {
+        background: var(--grid-vpn-soft);
+        color: var(--grid-vpn);
+      }
+      .chip.down {
+        background: rgba(220, 38, 38, 0.12);
+        color: #b91c1c;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        justify-content: flex-end;
+      }
+      .error {
+        color: #b91c1c;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .exits {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .exit {
+        font-size: 0.8125rem;
+        padding: 4px 8px;
+        border-radius: var(--grid-radius-md);
+        border: var(--outline-hairline);
+      }
+      .exit.down {
+        opacity: 0.55;
+        text-decoration: line-through;
+      }
+      .browser-row {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 8px;
+        align-items: center;
+        font-size: 0.875rem;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8125rem;
+      }
+      th,
+      td {
+        text-align: start;
+        padding: 6px 4px;
+        border-bottom: var(--outline-hairline);
+        vertical-align: top;
+      }
+      th {
+        color: var(--outline-label-color);
+        font-weight: 600;
+      }
+      .switch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.875rem;
+        font-weight: 600;
+        flex-direction: row;
+      }
+      .note {
+        font-size: 0.75rem;
+      }
+    `,
+  ];
 
   connectedCallback() {
     super.connectedCallback();
@@ -605,22 +620,25 @@ export class BrowserRoutingPanel extends LitElement {
       </p>
       <label>
         ${this.t('proxygridvpn-routing-country', 'Country')}
-        <select
-          ?disabled=${this.busy}
-          @change=${(e: Event) =>
-            this.changeCountry((e.target as HTMLSelectElement).value)}
-        >
-          ${countries.map(
-            x =>
-              html`<option
-                value=${x.country}
-                ?selected=${x.country === c.country}
-                ?disabled=${!x.available}
-              >
-                ${x.label}
-              </option>`
-          )}
-        </select>
+        <span class="country-pick">
+          ${flagIcon(c.country)}
+          <select
+            ?disabled=${this.busy}
+            @change=${(e: Event) =>
+              this.changeCountry((e.target as HTMLSelectElement).value)}
+          >
+            ${countries.map(
+              x =>
+                html`<option
+                  value=${x.country}
+                  ?selected=${x.country === c.country}
+                  ?disabled=${!x.available}
+                >
+                  ${x.label}
+                </option>`
+            )}
+          </select>
+        </span>
       </label>
       <div>
         <p class="meta">
