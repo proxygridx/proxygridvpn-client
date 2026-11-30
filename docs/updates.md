@@ -36,7 +36,8 @@ be signed with a Developer ID.
      previous version is still installed" with **Try again** and **Open installer** (the verified
      installer, in its normal wizard).
 5. **Nothing is lost.** Settings, servers and keys, the account session, the installation ID and
-   Browser Routing settings live in `%APPDATA%\ProxyGridVPN`, which the installer keeps. The
+   Browser Routing settings live in the app's data folder, `%APPDATA%\Outline` (a name kept from
+   the open-source Outline client), which the installer keeps. The
    upgrade keeps the TAP adapter and reinstalls the routing service.
 
 `critical: true` or an installed version below `minimum_supported_version` makes the notice

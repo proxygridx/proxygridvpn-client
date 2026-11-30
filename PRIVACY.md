@@ -27,8 +27,8 @@ apart from the update check, which you can turn off.
 
 Access keys and your ProxyGrid session are stored in the operating system's protected storage
 (Apple Keychain, Android Keystore, or Electron safeStorage on Windows and Linux). On Android
-and iOS, removing the app removes them. On Windows, delete the app's data folders after
-uninstalling ([how](docs/windows.md#uninstall)); on macOS, keychain items can be removed in
+and iOS, removing the app removes them. On Windows, delete the app's data folders (`%APPDATA%\Outline` and
+`%APPDATA%\net.proxygrid.vpn`) after uninstalling ([how](docs/windows.md#uninstall)); on macOS, keychain items can be removed in
 Keychain Access.
 
 ## Installation ID
