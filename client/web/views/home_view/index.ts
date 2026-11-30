@@ -24,6 +24,7 @@ import {
 } from '../../app/proxygrid/account';
 import {formatBytes, regionLabel} from '../../app/proxygrid/api';
 import type {BrowserRoutingController} from '../../app/proxygrid/browser_routing';
+import {flagIcon, flagStyles} from '../../app/proxygrid/flags';
 import {
   accountDeletionUrl,
   freeNotice,
@@ -81,6 +82,7 @@ export class HomeView extends LitElement {
   @state() private challengeAnswer = '';
 
   static styles = css`
+    ${flagStyles}
     :host {
       display: flex;
       flex-direction: column;
@@ -252,6 +254,9 @@ export class HomeView extends LitElement {
     .region[disabled] {
       cursor: not-allowed;
       opacity: 0.5;
+    }
+    .region .flag {
+      font-size: 1.25rem;
     }
     .region .name {
       font-weight: 600;
@@ -688,6 +693,13 @@ export class HomeView extends LitElement {
     const region = this.account?.selectedRegion
       ? regionLabel(this.account.selectedRegion, this.account.status)
       : '';
+    const regionCountry = this.account?.selectedRegion
+      ? locationChoices(
+          this.account.locations,
+          this.account.status,
+          this.account.activeRegions
+        ).find(c => c.region === this.account?.selectedRegion)?.country
+      : null;
     const statusText = {
       [ServerConnectionState.CONNECTED]: this.t(
         'proxygridvpn-protected',
@@ -737,6 +749,7 @@ export class HomeView extends LitElement {
           ${statusText}
         </p>
         <p class="sub">
+          ${region ? flagIcon(regionCountry) : nothing}
           ${connected
             ? this.t(
                 'proxygridvpn-connected-via',
@@ -781,7 +794,7 @@ export class HomeView extends LitElement {
         ${this.t('proxygridvpn-location', 'Location')}
       </p>
       <div class="regions">
-        ${choices.map(({region, label, countryLabel, state}) => {
+        ${choices.map(({region, label, countryLabel, country, state}) => {
           const up = state === 'up';
           const down = state === 'down';
           const status = up
@@ -798,6 +811,7 @@ export class HomeView extends LitElement {
             @click=${() => emit(this, 'ProxyGridSelectRegion', {region})}
           >
             <span class=${classMap({dot: true, up, down})}></span>
+            ${flagIcon(country)}
             <span>
               <div class="name">${label}</div>
               <div class="meta">

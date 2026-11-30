@@ -25,6 +25,7 @@ import {
   RoutingBrowserChoice,
 } from '../../app/proxygrid/browser_routing';
 import {userMessage} from '../../app/proxygrid/errors';
+import {flagIcon, flagStyles} from '../../app/proxygrid/flags';
 import type {RoutingSession} from '../../app/proxygrid/routing_types';
 
 const POLL_MS = 3000;
@@ -75,6 +76,7 @@ export class BrowserRoutingPanel extends LitElement {
   private catalogTimer: ReturnType<typeof setInterval> | null = null;
 
   static styles = css`
+    ${flagStyles}
     :host {
       display: block;
     }
@@ -604,7 +606,10 @@ export class BrowserRoutingPanel extends LitElement {
         )}
       </p>
       <label>
-        ${this.t('proxygridvpn-routing-country', 'Country')}
+        <span>
+          ${flagIcon(c.country)}
+          ${this.t('proxygridvpn-routing-country', 'Country')}
+        </span>
         <select
           ?disabled=${this.busy}
           @change=${(e: Event) =>

@@ -87,12 +87,14 @@ describe('locationChoices', () => {
         region: 'ap-northeast-2',
         label: 'Seoul',
         countryLabel: 'South Korea',
+        country: 'KR',
         state: 'up',
       },
       {
         region: 'ap-northeast-1',
         label: 'Tokyo',
         countryLabel: 'Japan',
+        country: 'JP',
         state: 'down',
       },
     ]);
@@ -129,6 +131,8 @@ describe('locationChoices', () => {
       ['us-east-1', 'down'],
     ]);
     expect(c[0].countryLabel).toBeNull();
+    // The flag still knows the country of a legacy region.
+    expect(c.map(x => x.country)).toEqual(['KR', 'US']);
   });
 
   it('uses the fallback when the pools API lists nothing', () => {

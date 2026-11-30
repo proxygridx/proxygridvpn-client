@@ -19,7 +19,7 @@
  */
 
 import {ActiveRegion, regionList, VpnStatus} from './api';
-import {CatalogCountry} from './exits';
+import {CatalogCountry, regionCountry} from './exits';
 
 export type LocationState = 'up' | 'down' | 'soon';
 
@@ -28,6 +28,8 @@ export interface LocationChoice {
   region: string;
   label: string;
   countryLabel: string | null;
+  /** ISO 3166-1 alpha-2 country code, for the flag. */
+  country: string | null;
   state: LocationState;
 }
 
@@ -45,6 +47,7 @@ export function locationChoices(
           region: l.location,
           label: l.label || l.location,
           countryLabel: c.label || c.country,
+          country: c.country || null,
           state: l.available ? 'up' : l.exits.length ? 'down' : 'soon',
         });
       }
@@ -63,6 +66,7 @@ export function locationChoices(
         region,
         label,
         countryLabel: null,
+        country: regionCountry(region, label)[0],
         state: up ? 'up' : byRegion.has(region) ? 'down' : 'soon',
       };
     }

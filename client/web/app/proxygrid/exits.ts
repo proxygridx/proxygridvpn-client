@@ -128,7 +128,7 @@ const REGION_COUNTRY: Record<string, [string, string]> = {
   'ap-southeast-1': ['SG', 'Singapore'],
 };
 
-function regionCountry(region: string, label: string): [string, string] {
+export function regionCountry(region: string, label: string): [string, string] {
   if (REGION_COUNTRY[region]) return REGION_COUNTRY[region];
   if (region.startsWith('us-')) return ['US', 'United States'];
   return [region.toUpperCase().slice(0, 2), label];
