@@ -121,6 +121,7 @@
   "undo-button-label": "I-undo",
   "unreachable-server-state": "Hindi maikonekta",
   "update-downloaded": "Na-download ang in-update na bersyon ng ProxyGridVPN. Ii-install ito kapag ni-restart mo ang ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Bersyon {appVersion}",
   "yes": "Oo"
 }

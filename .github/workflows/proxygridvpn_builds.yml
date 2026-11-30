@@ -65,6 +65,8 @@ jobs:
       - run: npm ci
       - name: Web tests
         run: npm run action client/web/test
+      - name: In-app updater unit tests
+        run: node client/electron/updates/test.action.mjs
       - name: Go tests
         run: go test -race -count=1 ./client/go/...
 
@@ -123,8 +125,7 @@ jobs:
         run: |
           if [ -n "$VERSION_NAME" ]; then
             npm run action client/electron/build windows -- --arch ${{ matrix.arch }} \
-              --buildMode=release --versionName="${VERSION_NAME#proxygridvpn-v}" \
-              --autoUpdateUrl="${{ vars.PROXYGRIDVPN_UPDATE_URL || 'https://proxygrid.net/vpn/download/windows/' }}"
+              --buildMode=release --versionName="${VERSION_NAME#proxygridvpn-v}"
           else
             npm run action client/electron/build windows -- --arch ${{ matrix.arch }}
           fi

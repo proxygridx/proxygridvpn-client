@@ -222,6 +222,14 @@ export async function handleBrowserRoutingMethod(
   return undefined;
 }
 
+/** Number of routes that are running or starting (the updater asks before stopping them). */
+export function activeBrowserRoutes(): number {
+  if (!sessions) return 0;
+  return sessions
+    .list()
+    .filter(s => s.status === 'connected' || s.status === 'starting').length;
+}
+
 /** Stops every session and the gateway helper (app quit). */
 export async function shutdownBrowserRouting(): Promise<void> {
   if (sessions) await sessions.stopAll();

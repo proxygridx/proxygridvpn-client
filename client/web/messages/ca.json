@@ -121,6 +121,7 @@
   "undo-button-label": "Desfés",
   "unreachable-server-state": "Inaccessible",
   "update-downloaded": "S'ha baixat una versió actualitzada d'ProxyGridVPN. S'instal·larà quan reiniciïs ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versió {appVersion}",
   "yes": "Sí"
 }

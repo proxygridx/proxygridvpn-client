@@ -121,6 +121,7 @@
   "undo-button-label": "ביטול",
   "unreachable-server-state": "לא ניתן להתחבר",
   "update-downloaded": "הורדה גרסה חדשה של ProxyGridVPN. היא תותקן כשאפליקציית ProxyGridVPN תופעל מחדש.",
+  "updates-page-title": "Updates",
   "version": "גרסה {appVersion}",
   "yes": "כן"
 }

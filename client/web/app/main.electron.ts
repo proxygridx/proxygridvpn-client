@@ -32,6 +32,12 @@ import {
 } from './platform';
 import {SecretBackend} from './secure_storage';
 import {AbstractUpdater} from './updater';
+import {
+  UpdateService,
+  UpdatesContext,
+  UpdateSettingsView,
+  UpdateStateView,
+} from './updates';
 import {UrlInterceptor} from './url_interceptor';
 import {VpnInstaller} from './vpn_installer';
 import {ErrorCode, OutlinePluginError} from '../model/errors';
@@ -91,31 +97,79 @@ class ElectronClipboard extends AbstractClipboard {
   }
 }
 
-class ElectronUpdater extends AbstractUpdater {
+class ElectronUpdateService implements UpdateService {
+  // One IPC listener for the app's lifetime (contextBridge proxies functions, so a listener can't
+  // be removed by identity); subscribers come and go from this set.
+  private readonly listeners = new Set<(s: UpdateStateView) => void>();
+
   constructor() {
-    super();
     window.electron.methodChannel.on(
-      'update-downloaded',
-      this.emitEvent.bind(this)
+      'updates-state',
+      (_: unknown, json: unknown) => {
+        let state: UpdateStateView;
+        try {
+          state = JSON.parse(String(json));
+        } catch (e) {
+          console.error('bad update state', e);
+          return;
+        }
+        for (const l of this.listeners) l(state);
+      }
     );
   }
 
-  async getAutoCheck(): Promise<boolean> {
-    const out = await window.electron.methodChannel.invoke(
+  private async call(method: string, params: object = {}): Promise<string> {
+    return await window.electron.methodChannel.invoke(
       'invoke-method',
-      'AutoUpdateGet',
-      '{}'
+      method,
+      JSON.stringify(params)
     );
-    return JSON.parse(out).enabled !== false;
   }
 
-  async setAutoCheck(enabled: boolean): Promise<void> {
-    await window.electron.methodChannel.invoke(
-      'invoke-method',
-      'AutoUpdateSet',
-      JSON.stringify({enabled})
-    );
+  async get(): Promise<UpdatesContext> {
+    return JSON.parse(await this.call('UpdatesGet'));
   }
+
+  onState(listener: (s: UpdateStateView) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async check(): Promise<UpdatesContext> {
+    return JSON.parse(await this.call('UpdatesCheck'));
+  }
+
+  async download(): Promise<void> {
+    await this.call('UpdatesDownload');
+  }
+
+  async install(): Promise<UpdatesContext> {
+    return JSON.parse(await this.call('UpdatesInstall'));
+  }
+
+  async snooze(version: string): Promise<void> {
+    await this.call('UpdatesSnooze', {version});
+  }
+
+  async setSettings(patch: Partial<UpdateSettingsView>): Promise<void> {
+    await this.call('UpdatesSetSettings', patch);
+  }
+
+  async openInstaller(): Promise<void> {
+    await this.call('UpdatesOpenInstaller');
+  }
+
+  async retry(): Promise<void> {
+    await this.call('UpdatesRetry');
+  }
+
+  async dismiss(): Promise<void> {
+    await this.call('UpdatesDismiss');
+  }
+}
+
+class ElectronUpdater extends AbstractUpdater {
+  readonly updates = new ElectronUpdateService();
 }
 
 class ElectronVpnInstaller implements VpnInstaller {

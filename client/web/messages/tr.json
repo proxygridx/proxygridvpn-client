@@ -121,6 +121,7 @@
   "undo-button-label": "Geri al",
   "unreachable-server-state": "Ulaşılamıyor",
   "update-downloaded": "ProxyGridVPN'ın güncel bir sürümü indirildi. ProxyGridVPN'ı yeniden başlattığınızda güncel sürüm yüklenecek.",
+  "updates-page-title": "Updates",
   "version": "Sürüm {appVersion}",
   "yes": "Evet"
 }

@@ -121,6 +121,7 @@
   "undo-button-label": "Ontdoen",
   "unreachable-server-state": "Onbereikbaar",
   "update-downloaded": "’n Opgedateerde weergawe van ProxyGridVPN is afgelaai. Dit sal geïnstalleer word wanneer jy ProxyGridVPN herbegin.",
+  "updates-page-title": "Updates",
   "version": "Weergawe {appVersion}",
   "yes": "Ja"
 }

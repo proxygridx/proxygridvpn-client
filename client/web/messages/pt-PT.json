@@ -121,6 +121,7 @@
   "undo-button-label": "Anular",
   "unreachable-server-state": "Inacessível",
   "update-downloaded": "Foi transferida uma versão atualizada do ProxyGridVPN. Será instalada quando reiniciar o ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Versão {appVersion}",
   "yes": "Sim"
 }

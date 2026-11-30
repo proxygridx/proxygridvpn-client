@@ -14,14 +14,14 @@ ProxyGridVPN only connects to systems you choose, plus the update check below.
 | You add an `ssconf://` dynamic key | The web address in that key | A request for the current server settings. |
 | You sign in to a ProxyGrid account (optional) | `cognito-idp.ap-northeast-1.amazonaws.com` (Amazon Cognito, used by ProxyGrid for sign-in) and `api.proxygrid.net` | Your email and a password proof (the password itself never leaves the device), then requests for your plan, usage and access keys. |
 | You get a ProxyGrid access key (signed in) | `api.proxygrid.net` | The app's installation ID (see below) in the `X-PG-Installation-Id` header. It is sent only with this request (`POST /vpn/keys`), never with anything else. |
-| Windows and Linux release builds, every 6 hours | The update address configured at build time (official builds: `proxygrid.net`) | A request for the latest version number. No account or usage data. |
+| Windows (and later macOS) desktop app: at start, every 6 to 12 hours, after the computer wakes, and when you choose **Check for updates** | `proxygrid.net` (`/dl/updates/vpn/<channel>.json` and its signature) | A plain request for the signed update information, with the app version and platform in the user agent. No account, installation or device identifier, and no usage data. If an update is available it is downloaded from the ProxyGridVPN GitHub release (or `proxygrid.net/dl/`). |
 
 The app does **not** collect analytics. Crash reporting (Sentry) is compiled in only when a
 build sets `SENTRY_DSN`; builds from this repository's public workflow do not set it, so they
 send no crash reports.
 
 If you use only your own servers ("My own servers" mode), the app never contacts ProxyGrid,
-apart from the update check on Windows and Linux, which you can turn off.
+apart from the update check, which you can turn off.
 
 ## What is stored on your device
 
@@ -55,8 +55,10 @@ website, not in the app.
 - Don't sign in to ProxyGrid, and the app makes no ProxyGrid account requests.
 - Remove a server or sign out to delete its key from the device.
 - Reset the installation ID at any time (ProxyGrid tab > **Reset installation ID**).
-- Turn off automatic update checks on Windows and Linux under **About > Check for updates
-  automatically**. When it is off, the app makes no update requests.
+- Turn off automatic update checks under **Settings > Updates > Check for updates
+  automatically**. When it is off, the app makes no update requests unless you choose **Check for
+  updates**. Updates are never installed without your click, and the app asks before anything
+  that would disconnect the VPN.
 
 ## Contact
 

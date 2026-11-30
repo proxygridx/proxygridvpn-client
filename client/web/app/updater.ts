@@ -12,14 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {UpdateService} from './updates';
+
 export type UpdateListener = () => void;
 
 export interface Updater {
   // Sets a callback to be invoked when an update is available.
   setListener(listener: UpdateListener): void;
-  // Platforms whose app checks an update server itself (desktop) let the user turn that off.
-  getAutoCheck?(): Promise<boolean>;
-  setAutoCheck?(enabled: boolean): Promise<void>;
+  /** In-app updates (desktop): signed manifest, verified download, install on click. */
+  readonly updates?: UpdateService;
 }
 
 export class AbstractUpdater implements Updater {

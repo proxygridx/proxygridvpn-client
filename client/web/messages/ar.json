@@ -121,6 +121,7 @@
   "undo-button-label": "تراجع",
   "unreachable-server-state": "لا يمكن الوصول إليه",
   "update-downloaded": "تم تنزيل إصدار محدَّث من تطبيق ProxyGridVPN وسيتم تثبيته عند إعادة فتح تطبيق ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "الإصدار {appVersion}",
   "yes": "نعم"
 }

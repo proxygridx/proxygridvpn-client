@@ -121,6 +121,7 @@
   "undo-button-label": "আগের অবস্থায় ফিরুন",
   "unreachable-server-state": "পৌঁছানো যাচ্ছে না",
   "update-downloaded": "Outline-এর একটি আপডেট করা ভার্সন ডাউনলোড করা হয়েছে। আপনি ProxyGridVPN রিস্টার্ট করলে, এটি ইনস্টল হয়ে যাবে।",
+  "updates-page-title": "Updates",
   "version": "ভার্সন {appVersion}",
   "yes": "হ্যাঁ"
 }

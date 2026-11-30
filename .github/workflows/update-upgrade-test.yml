@@ -1,0 +1,155 @@
+# Real in-app upgrade test on Windows: install version N, serve a test-key-signed manifest for
+# N+1 (built in this run with a bumped version), and run the whole update flow including a bad
+# signature, a replayed manifest, the wrong architecture, a corrupted download, an interrupted
+# and resumed download, the install itself and data survival.
+#
+# The signing key is generated in the job and thrown away with it; production keys are never used.
+# Only test builds (PROXYGRID_UPDATE_TEST=1) accept the loopback manifest address.
+name: ProxyGridVPN / In-app update test
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/update-upgrade-test.yml'
+      - 'client/electron/updates/**'
+      - 'client/electron/index.ts'
+      - 'client/electron/build.action.mjs'
+      - 'client/electron/build_main.action.mjs'
+      - 'client/electron/webpack_electron_main.mjs'
+      - 'client/electron/electron-builder.json'
+      - 'client/electron/custom_install_steps.nsh'
+      - 'client/electron/windows/test/update_upgrade_test.mjs'
+      - 'client/web/app/updates.ts'
+      - 'client/web/app/main.electron.ts'
+      - 'client/web/views/updates_view/**'
+  push:
+    branches: [main]
+    paths:
+      - 'client/electron/updates/**'
+      - 'client/electron/custom_install_steps.nsh'
+      - 'client/electron/electron-builder.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-upgrade-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Updater unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node client/electron/updates/test.action.mjs
+
+  upgrade:
+    name: Install N, update to N+1 (Windows ia32)
+    needs: unit
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      VERSION_N: 0.0.1-uptest.1
+      VERSION_N1: 0.0.1-uptest.2
+      UPDATE_PORT: '8735'
+      PROXYGRID_UPDATE_TEST: '1'
+      PROXYGRID_UPDATE_BASE_URL: http://127.0.0.1:8735/updates
+    steps:
+      - run: git config --system core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.13.0
+          use-cache: false
+      - run: npm ci
+      - name: Generate a throwaway test signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const c = require("crypto"), fs = require("fs");
+            const {publicKey, privateKey} = c.generateKeyPairSync("ed25519");
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/update-test-key.pem",
+              privateKey.export({type: "pkcs8", format: "pem"}), {mode: 0o600});
+            const spki = publicKey.export({type: "spki", format: "der"}).toString("base64");
+            fs.appendFileSync(process.env.GITHUB_ENV,
+              "PROXYGRID_UPDATE_PUBLIC_KEYS=" + JSON.stringify([{id: "ci-test", spki}]) + "\n");
+          '
+          echo "TEST_KEY_PEM=$RUNNER_TEMP/update-test-key.pem" >> "$GITHUB_ENV"
+      - name: Build Windows helpers from source
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          & $msbuild client\electron\windows\OutlineService\OutlineService.sln /p:Configuration=Release /p:Platform=x86 /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $msbuild client\electron\windows\smartdnsblock\smartdnsblock.sln /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143 /v:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build tapctl from OpenVPN source
+        shell: pwsh
+        run: pwsh client/electron/windows/tapctl/build_tapctl.ps1
+      - name: Build N
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run action client/electron/build windows -- --arch ia32 --buildMode=release --versionName="$VERSION_N"
+          mkdir -p dist
+          cp "output/client/electron/build/ProxyGridVPN-$VERSION_N-ia32.exe" dist/
+      - name: Build N+1 (same app, bumped version)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/n1-app"
+          cp -r output/client/electron/build/win-ia32-unpacked "$RUNNER_TEMP/n1-app"
+          # The versions have the same length, so replacing them in app.asar keeps every file offset.
+          node -e '
+            const fs = require("fs");
+            const [from, to, file] = process.argv.slice(1);
+            if (from.length !== to.length) throw new Error("version lengths differ");
+            const buf = fs.readFileSync(file);
+            let n = 0, i = 0;
+            while ((i = buf.indexOf(from, i)) !== -1) { buf.write(to, i); i += to.length; n++; }
+            if (!n) throw new Error("version not found in app.asar");
+            fs.writeFileSync(file, buf);
+            console.log("replaced " + n + " occurrence(s) of " + from);
+          ' "$VERSION_N" "$VERSION_N1" "$RUNNER_TEMP/n1-app/resources/app.asar"
+          npm run action client/electron/build windows -- --arch ia32 --buildMode=release \
+            --versionName="$VERSION_N1" --prepackaged="$RUNNER_TEMP/n1-app"
+          cp "output/client/electron/build/ProxyGridVPN-$VERSION_N1-ia32.exe" dist/
+          ls -l dist
+      - name: In-app update test
+        shell: bash
+        env:
+          RESULTS: ${{ runner.temp }}/update-upgrade-test.json
+        run: |
+          set -euo pipefail
+          W="$(pwd -W)"
+          INSTALLER_N="$W/dist/ProxyGridVPN-$VERSION_N-ia32.exe" \
+          INSTALLER_N1="$W/dist/ProxyGridVPN-$VERSION_N1-ia32.exe" \
+            node client/electron/windows/test/update_upgrade_test.mjs
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: update-upgrade-test
+          path: ${{ runner.temp }}/update-upgrade-test.json
+          if-no-files-found: ignore
+          retention-days: 14

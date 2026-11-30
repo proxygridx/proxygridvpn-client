@@ -121,6 +121,7 @@
   "undo-button-label": "撤消",
   "unreachable-server-state": "无法连接",
   "update-downloaded": "已下载 ProxyGridVPN 的更新版本。系统会在您重启 ProxyGridVPN 时安装此版本。",
+  "updates-page-title": "Updates",
   "version": "版本 {appVersion}",
   "yes": "是"
 }

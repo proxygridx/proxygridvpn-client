@@ -160,8 +160,7 @@ export class App {
 
     this.clipboard.setListener(this.handleClipboardText.bind(this));
 
-    this.updater.setListener(this.updateDownloaded.bind(this));
-    void this.initAutoUpdateSetting();
+    this.attachUpdates();
 
     // Register Cordova mobile foreground event to sync server connectivity.
     document.addEventListener(
@@ -488,28 +487,17 @@ export class App {
     }
   }
 
-  // Desktop builds check an update server; the About screen lets the user turn that off.
-  private async initAutoUpdateSetting() {
-    const {getAutoCheck, setAutoCheck} = this.updater;
-    if (!getAutoCheck || !setAutoCheck) return;
-    try {
-      this.rootEl.autoUpdateEnabled = await getAutoCheck.call(this.updater);
-      this.rootEl.autoUpdateSupported = true;
-    } catch (e) {
-      console.warn('cannot read the automatic update setting', e);
-      return;
-    }
-    this.rootEl.addEventListener('AutoUpdateChanged', (e: CustomEvent) => {
-      const enabled = !!e.detail.enabled;
-      this.rootEl.autoUpdateEnabled = enabled;
-      setAutoCheck.call(this.updater, enabled).catch((err: unknown) => {
-        console.error('cannot save the automatic update setting', err);
-      });
-    });
-  }
-
-  private updateDownloaded() {
-    this.rootEl.showToast(this.localize('update-downloaded'), 60000);
+  // Desktop: in-app updates (Settings → Updates and the notice on the home screen).
+  private attachUpdates() {
+    const updates = this.updater.updates;
+    if (!updates) return;
+    this.rootEl.showUpdatesView = true;
+    const set = (id: string) => {
+      const el = this.rootEl.$[id] as unknown as {updates: unknown} | undefined;
+      if (el) el.updates = updates;
+    };
+    set('updatesView');
+    set('homeView');
   }
 
   private requestPromptAddServer() {

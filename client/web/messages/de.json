@@ -121,6 +121,7 @@
   "undo-button-label": "Rückgängig machen",
   "unreachable-server-state": "Nicht erreichbar",
   "update-downloaded": "Eine neuere Version von ProxyGridVPN wurde heruntergeladen. Sie wird beim nächsten Neustart der Anwendung installiert.",
+  "updates-page-title": "Updates",
   "version": "Version {appVersion}",
   "yes": "Ja"
 }

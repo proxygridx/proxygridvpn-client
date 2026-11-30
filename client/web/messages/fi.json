@@ -121,6 +121,7 @@
   "undo-button-label": "Kumoa",
   "unreachable-server-state": "Ei yhteyttä",
   "update-downloaded": "Päivitetty versio Outlinesta on ladattu. Se asennetaan, kun käynnistät Outlinen uudelleen.",
+  "updates-page-title": "Updates",
   "version": "Versio {appVersion}",
   "yes": "Kyllä"
 }

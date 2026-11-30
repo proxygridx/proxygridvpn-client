@@ -121,6 +121,7 @@
   "undo-button-label": "元に戻す",
   "unreachable-server-state": "接続できません",
   "update-downloaded": "最新バージョンの ProxyGridVPN をダウンロードしました。ProxyGridVPN を再起動するとインストールされます。",
+  "updates-page-title": "Updates",
   "version": "バージョン {appVersion}",
   "yes": "はい"
 }

@@ -121,6 +121,7 @@
   "undo-button-label": "მოქმედების გაუქმება",
   "unreachable-server-state": "მიუწვდომელი",
   "update-downloaded": "Outline-ის განახლებული ვერსია ჩამოტვირთულია. ის დაინსტალირდება Outline-ის გადატვირთვისას.",
+  "updates-page-title": "Updates",
   "version": "ვერსია {appVersion}",
   "yes": "დიახ"
 }

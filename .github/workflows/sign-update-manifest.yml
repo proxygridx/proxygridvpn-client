@@ -1,0 +1,71 @@
+# Re-signs the in-app update manifest of a release (manual). Use it to refresh the manifest before
+# it expires (30 days), or to re-issue it with other flags (critical, minimum supported version).
+# Runs in the protected release-signing environment. Publishing to proxygrid.net is still done
+# afterwards with scripts/updates/publish-manifest.sh by the coordinator.
+name: ProxyGridVPN / Sign update manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example proxygridvpn-v1.0.0-beta.4)
+        required: true
+      mode:
+        description: refresh (same content, new dates) or reissue (rebuild from the release files)
+        type: choice
+        options: [refresh, reissue]
+        default: refresh
+      critical:
+        description: reissue only - mark the update as critical
+        type: boolean
+        default: false
+      minimum:
+        description: reissue only - minimum supported version (optional)
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PG_UPDATE_SIGNING_KEY: ${{ secrets.PG_UPDATE_SIGNING_KEY }}
+          TAG: ${{ inputs.tag }}
+          MODE: ${{ inputs.mode }}
+          CRITICAL: ${{ inputs.critical }}
+          MINIMUM: ${{ inputs.minimum }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^proxygridvpn-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "bad tag"; exit 1; }
+          v="${TAG#proxygridvpn-v}"
+          mkdir -p manifest old
+          if [ "$MODE" = refresh ]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.json' --dir old
+            for f in old/*.json; do node scripts/updates/sign-manifest.mjs --refresh "$f" --out manifest; done
+          else
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.exe' --dir dist
+            channels=beta; [[ "$v" == *-* ]] || channels=stable,beta
+            extra=()
+            [ "$CRITICAL" = true ] && extra+=(--critical)
+            [ -n "$MINIMUM" ] && extra+=(--minimum "$MINIMUM")
+            node scripts/updates/sign-manifest.mjs --version "$v" --assets dist \
+              --url-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
+              --channels "$channels" --notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+              --notes-file "docs/releases/$v.md" --out manifest "${extra[@]}"
+          fi
+          for f in manifest/*.json; do node scripts/updates/verify-manifest.mjs "$f" "$f.sig" --version "$v"; done
+          gh release upload "$TAG" manifest/* --repo "$GITHUB_REPOSITORY" --clobber

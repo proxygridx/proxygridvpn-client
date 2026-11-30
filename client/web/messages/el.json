@@ -121,6 +121,7 @@
   "undo-button-label": "Αναίρεση",
   "unreachable-server-state": "Χωρίς δυνατότητα πρόσβασης",
   "update-downloaded": "Λήφθηκε μια ενημερωμένη έκδοση του ProxyGridVPN. Θα εγκατασταθεί μόλις επανεκκινήσετε το ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Έκδοση {appVersion}",
   "yes": "Ναι"
 }

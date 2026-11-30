@@ -121,6 +121,7 @@
   "undo-button-label": "Fortryd",
   "unreachable-server-state": "Ikke tilgængelig",
   "update-downloaded": "En opdateret version af ProxyGridVPN blev downloadet. Den installeres, når du genstarter ProxyGridVPN.",
+  "updates-page-title": "Updates",
   "version": "Version {appVersion}",
   "yes": "Ja"
 }

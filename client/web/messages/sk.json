@@ -121,6 +121,7 @@
   "undo-button-label": "Späť",
   "unreachable-server-state": "Mimo dosahu",
   "update-downloaded": "Bola stiahnutá aktualizovaná verzia služby ProxyGridVPN. Nainštaluje sa, keď ProxyGridVPN reštartujete.",
+  "updates-page-title": "Updates",
   "version": "Verzia {appVersion}",
   "yes": "Áno"
 }

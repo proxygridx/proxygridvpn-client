@@ -121,6 +121,7 @@
   "undo-button-label": "復原",
   "unreachable-server-state": "無法連線",
   "update-downloaded": "已下載最新版本的 ProxyGridVPN。系統會在你重新啟動 ProxyGridVPN 時安裝新版本。",
+  "updates-page-title": "Updates",
   "version": "版本：{appVersion} 版",
   "yes": "有"
 }

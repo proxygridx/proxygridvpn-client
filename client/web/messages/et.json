@@ -121,6 +121,7 @@
   "undo-button-label": "Võta tagasi",
   "unreachable-server-state": "Pole kättesaadav",
   "update-downloaded": "ProxyGridVPN'i värskendatud versioon laaditi alla. See installitakse ProxyGridVPN'i taaskäivitamisel.",
+  "updates-page-title": "Updates",
   "version": "Versioon {appVersion}",
   "yes": "Jah"
 }

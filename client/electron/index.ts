@@ -14,6 +14,7 @@
 
 // Directly import @sentry/electron main process code.
 // See: https://docs.sentry.io/platforms/javascript/guides/electron/#webpack-configuration
+import {promises as fsPromises} from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as process from 'process';
@@ -30,13 +31,15 @@ import {
   MenuItemConstructorOptions,
   nativeImage,
   net as electronNet,
+  powerMonitor,
+  session,
   shell,
   Tray,
 } from 'electron';
-import {autoUpdater} from 'electron-updater';
 
 import {AppSettingsStore} from './app_settings';
 import {
+  activeBrowserRoutes,
   handleBrowserRoutingMethod,
   shutdownBrowserRouting,
 } from './browser_routing/ipc';
@@ -46,6 +49,9 @@ import {GoVpnTunnel} from './go_vpn_tunnel';
 import {installRoutingServices, RoutingDaemon} from './routing_service';
 import {getSecret, removeSecret, setSecret} from './secret_store';
 import {TunnelStore} from './tunnel_store';
+import {launchInstaller} from './updates/launch_installer';
+import {platformKey} from './updates/manifest';
+import {UpdateSettings, Updater, UpdaterConfig} from './updates/updater';
 import {closeVpn, establishVpn, onVpnStateChanged} from './vpn_service';
 import {VpnTunnel} from './vpn_tunnel';
 import {
@@ -69,6 +75,8 @@ import * as errors from '../web/model/errors';
 //   - APP_VERSION should always be a string
 declare const SENTRY_DSN: string | undefined;
 declare const APP_VERSION: string;
+//   - UPDATE_CONFIG: signing keys and manifest address for in-app updates (webpack_electron_main.mjs)
+declare const UPDATE_CONFIG: UpdaterConfig;
 
 // Run-time environment variables:
 const debugMode = process.env.OUTLINE_DEBUG === 'true';
@@ -87,7 +95,7 @@ if (IS_LINUX) {
 // if the user was connected at shutdown.
 const tunnelStore = new TunnelStore(app.getPath('userData'));
 const appSettings = new AppSettingsStore(app.getPath('userData'));
-let updateTimer: ReturnType<typeof setInterval> | null = null;
+let updater: Updater | null = null;
 
 // Keep a global reference of the window object, if you don't, the window will
 // be closed automatically when the JavaScript object is garbage collected.
@@ -567,26 +575,68 @@ function setUiTunnelStatus(status: TunnelStatus, tunnelId: string) {
   updateTray(status);
 }
 
-function checkForUpdates() {
-  autoUpdater.checkForUpdates().catch(e => {
-    console.error('Failed to check for updates', e);
+// In-app updates: a signed manifest, a verified download, and the official installer started only
+// when the user clicks Install (after a warning if the VPN or Browser Routing is active).
+async function setupUpdater() {
+  const updatesSession = session.fromPartition('proxygrid-updates'); // no cookies, no cache sharing
+  updater = new Updater({
+    config: UPDATE_CONFIG,
+    currentVersion: app.getVersion(),
+    platform: platformKey(process.platform, process.arch),
+    dir: path.join(app.getPath('userData'), 'updates'),
+    legacyAutoCheck: (await appSettings.load()).autoUpdate,
+    fetch: (u, init) =>
+      updatesSession.fetch(u, {...init, cache: 'no-store', redirect: 'follow'}),
+    freeBytes: async dir => {
+      try {
+        // fs.statfs: Node 18.15+ (Electron); not in this repo's @types/node.
+        const st = await (
+          fsPromises as unknown as {
+            statfs(p: string): Promise<{bavail: number; bsize: number}>;
+          }
+        ).statfs(dir);
+        return st.bavail * st.bsize;
+      } catch {
+        return null;
+      }
+    },
+    prepareForInstall: async () => {
+      // Keep "reconnect at start" if the VPN was connected, so the new version reconnects the
+      // same way it does after a restart. Routes are never restarted automatically.
+      const request = await tunnelStore
+        .load()
+        .catch((): StartRequestJson | undefined => undefined);
+      await shutdownBrowserRouting().catch(console.error);
+      await stopVpn();
+      if (request) await tunnelStore.save(request);
+    },
+    installDidNotStart: () => tunnelStore.clear(),
+    launchInstaller,
+    quit: () => {
+      // Not quitApp(): that would forget the reconnect marker kept above.
+      isAppQuitting = true;
+      app.quit();
+    },
+    onChange: state => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(
+          'outline-ipc-updates-state',
+          JSON.stringify(state)
+        );
+      }
+    },
   });
+  await updater.init();
+  powerMonitor.on('resume', () => updater?.onResume());
+  if (!debugMode) updater.start();
 }
 
-// Automatic update checks contact the update server, so users can turn them off (privacy policy).
-function applyAutoUpdate(enabled: boolean) {
-  if (updateTimer) {
-    clearInterval(updateTimer);
-    updateTimer = null;
-  }
-  autoUpdater.autoDownload = enabled;
-  if (!enabled) {
-    console.log('automatic update checks are off');
-    return;
-  }
-  checkForUpdates();
-  // Check every six hours
-  updateTimer = setInterval(checkForUpdates, 6 * 60 * 60 * 1000);
+function updatesContext() {
+  return {
+    state: updater?.current ?? null,
+    vpnConnected: !!currentTunnel,
+    browserRoutes: activeBrowserRoutes(),
+  };
 }
 
 function main() {
@@ -639,9 +689,9 @@ function main() {
       }
     }
 
-    if (!debugMode) {
-      applyAutoUpdate((await appSettings.load()).autoUpdate);
-    }
+    await setupUpdater().catch(e =>
+      console.error('could not set up in-app updates', e)
+    );
   });
 
   app.on('second-instance', (event: Event, argv: string[]) => {
@@ -765,20 +815,45 @@ function main() {
           return '';
         }
 
-        case 'AutoUpdateGet':
-          return JSON.stringify({
-            enabled: (await appSettings.load()).autoUpdate,
-          });
+        case 'UpdatesGet':
+          return JSON.stringify(updatesContext());
 
-        case 'AutoUpdateSet': {
-          const {enabled} = JSON.parse(params) as {enabled: boolean};
-          await appSettings.save({
-            ...(await appSettings.load()),
-            autoUpdate: !!enabled,
-          });
-          if (!debugMode) applyAutoUpdate(!!enabled);
+        case 'UpdatesCheck':
+          await updater?.check();
+          return JSON.stringify(updatesContext());
+
+        case 'UpdatesDownload':
+          void updater?.download();
+          return '';
+
+        case 'UpdatesInstall':
+          // The UI has shown the disconnect warning (UpdatesGet tells it whether one is needed).
+          await updater?.install();
+          return JSON.stringify(updatesContext());
+
+        case 'UpdatesSnooze': {
+          const {version} = JSON.parse(params) as {version: string};
+          if (typeof version === 'string') await updater?.snooze(version);
           return '';
         }
+
+        case 'UpdatesSetSettings': {
+          const patch = JSON.parse(params) as Partial<UpdateSettings>;
+          await updater?.setSettings(patch);
+          return '';
+        }
+
+        case 'UpdatesOpenInstaller':
+          await updater?.openInstaller();
+          return '';
+
+        case 'UpdatesRetry':
+          await updater?.retryAfterUnfinished();
+          return '';
+
+        case 'UpdatesDismiss':
+          updater?.dismissNotices();
+          return '';
 
         case 'StopProxying':
           // Disconnects from the current server, if any.
@@ -824,12 +899,6 @@ function main() {
       updateTray(TunnelStatus.DISCONNECTED);
     }
   );
-
-  // Notify the UI of updates.
-  autoUpdater.on('update-downloaded', () => {
-    // TODO: refactor channel name and namespace to a constant
-    mainWindow?.webContents.send('outline-ipc-update-downloaded');
-  });
 }
 
 main();
