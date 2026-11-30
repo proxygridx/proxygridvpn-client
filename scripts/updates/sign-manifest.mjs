@@ -46,6 +46,7 @@ const {values: a} = parseArgs({
     'expires-days': {type: 'string', default: '30'},
     refresh: {type: 'string'},
     'public-keys': {type: 'string'},
+    'check-key': {type: 'boolean', default: false},
   },
 });
 
@@ -82,10 +83,18 @@ const keysFile =
     'public_keys.json'
   );
 const builtIn = JSON.parse(fs.readFileSync(keysFile, 'utf8')).keys ?? [];
-if (!builtIn.some(k => k.spki === pubSpki)) {
+const matched = builtIn.find(k => k.spki === pubSpki);
+if (!matched) {
   fail(
     `the signing key does not match any key in ${path.relative(process.cwd(), keysFile)}; installed apps would reject it.`
   );
+}
+if (a['check-key']) {
+  // Only says whether the secret matches; nothing about the key itself is printed.
+  console.log(
+    `sign-manifest: OK the signing key matches built-in public key "${matched.id}".`
+  );
+  process.exit(0);
 }
 
 const PLATFORM_BY_SUFFIX = [

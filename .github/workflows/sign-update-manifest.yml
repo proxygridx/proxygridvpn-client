@@ -8,12 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (for example proxygridvpn-v1.0.0-beta.4)
-        required: true
+        description: Release tag (for example proxygridvpn-v1.0.0-beta.4); not needed for check-key
+        required: false
+        default: ''
       mode:
-        description: refresh (same content, new dates) or reissue (rebuild from the release files)
+        description: refresh (same content, new dates), reissue (rebuild from the release files), or check-key (only confirm the secret matches the built-in public key)
         type: choice
-        options: [refresh, reissue]
+        options: [refresh, reissue, check-key]
         default: refresh
       critical:
         description: reissue only - mark the update as critical
@@ -35,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.mode == 'check-key' && github.ref || inputs.tag }}
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -50,6 +51,10 @@ jobs:
           MINIMUM: ${{ inputs.minimum }}
         run: |
           set -euo pipefail
+          if [ "$MODE" = check-key ]; then
+            node scripts/updates/sign-manifest.mjs --check-key
+            exit 0
+          fi
           [[ "$TAG" =~ ^proxygridvpn-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "bad tag"; exit 1; }
           v="${TAG#proxygridvpn-v}"
           mkdir -p manifest old

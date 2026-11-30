@@ -76,6 +76,10 @@ environment (and in the owner's offline copy). Its public key is in
 `client/electron/updates/public_keys.json`. A second key can be added there before rotating; old
 apps accept any key they were built with. A build without public keys has in-app updates turned off.
 
+To confirm the secret matches the built-in public key without signing anything, run the **Sign
+update manifest** workflow with mode `check-key` (it prints only whether it matches). The release
+workflow's signing job makes the same check before every signature.
+
 ## Tests
 
 - `node client/electron/updates/test.action.mjs`: manifest verification, replay, expiry,
