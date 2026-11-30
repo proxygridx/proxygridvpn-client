@@ -338,8 +338,7 @@ export class App {
       // Fall through to `error-unexpected` for other platforms.
       toastMessage = this.localize('outline-plugin-error-antivirus');
       buttonMessage = this.localize('fix-this');
-      buttonLink =
-        'https://support.getoutline.org/client/troubleshooting/firewall-errors';
+      buttonLink = `mailto:${BRAND.supportEmail}`;
     } else if (error instanceof errors.ConfigureSystemProxyFailure) {
       toastMessage = this.localize('outline-plugin-error-routing-tables');
       buttonMessage = this.localize('contact-page-title');
