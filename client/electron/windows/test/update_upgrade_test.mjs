@@ -600,7 +600,15 @@ async function main() {
     JSON.stringify(after.local)
   );
   check('custom browsers survive', after.browsers === before.browsers);
-  check('downloaded installer is cleaned up', !fs.existsSync(dlDir));
+  const cleaned = await waitFor(
+    () => !fs.existsSync(dlDir),
+    360000,
+    'downloaded installer removed'
+  ).catch(() => false);
+  check(
+    'downloaded installer is cleaned up (retried while the installer finishes)',
+    !!cleaned
+  );
   const svc =
     spawnSync('sc', ['query', 'ProxyGridVPNService'], {encoding: 'utf8'})
       .stdout ?? '';

@@ -238,11 +238,12 @@ export class Updater {
     if (pending) {
       if (pending.to === this.deps.currentVersion) {
         this.state.justUpdated = {from: pending.from, to: pending.to};
-        await fs.promises.rm(this.file('pending.json'), {force: true});
-        await fs.promises.rm(this.file('download'), {
-          recursive: true,
-          force: true,
-        });
+        await fs.promises
+          .rm(this.file('pending.json'), {force: true})
+          .catch(() => {});
+        // The installer that just ran may still be finishing (its file locked on Windows), so the
+        // downloaded installer is removed with retries, and a failure never stops the updater.
+        void this.removeDownloads();
       } else {
         // The installer did not finish (or was closed). This version still works; offer the
         // verified installer again.
@@ -250,6 +251,23 @@ export class Updater {
       }
     }
     this.deps.onChange(this.state);
+  }
+
+  private async removeDownloads(attempts = 10, delayMs = 30000): Promise<void> {
+    for (let i = 0; i < attempts; i++) {
+      try {
+        await fs.promises.rm(this.file('download'), {
+          recursive: true,
+          force: true,
+        });
+        return;
+      } catch {
+        await new Promise<void>(r => {
+          const t = setTimeout(r, delayMs);
+          (t as {unref?: () => void}).unref?.();
+        });
+      }
+    }
   }
 
   private async save() {
