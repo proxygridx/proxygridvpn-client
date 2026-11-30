@@ -20,7 +20,12 @@ import {
   ProxyGridApiError,
   VpnStatus,
 } from './api';
-import {awaitingVerification, freeNotice, vpnPageUrl} from './free_activation';
+import {
+  accountDeletionUrl,
+  awaitingVerification,
+  freeNotice,
+  vpnPageUrl,
+} from './free_activation';
 import {
   INSTALLATION_ID_HEADER,
   INSTALLATION_ID_STORAGE_NAME,
@@ -407,4 +412,18 @@ describe('production response shapes', () => {
       expect(e.retryAfter).toBeUndefined();
     });
   }
+});
+
+describe('accountDeletionUrl', () => {
+  it('links to the account deletion page, in Vietnamese under /vi/', () => {
+    expect(accountDeletionUrl('en')).toEqual(
+      'https://proxygrid.net/dashboard/account#delete'
+    );
+    expect(accountDeletionUrl('vi')).toEqual(
+      'https://proxygrid.net/vi/dashboard/account#delete'
+    );
+    expect(accountDeletionUrl(undefined)).toEqual(
+      'https://proxygrid.net/dashboard/account#delete'
+    );
+  });
 });

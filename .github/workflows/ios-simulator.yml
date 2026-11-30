@@ -79,14 +79,87 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$app"
-          xcrun simctl launch "$udid" "$id"
+          # -pgSelfTest: the app checks its native ProxyGrid API path (unauthenticated requests
+          # only) and writes the results to its Documents folder.
+          xcrun simctl launch "$udid" "$id" -pgSelfTest
           sleep 20
           xcrun simctl spawn "$udid" launchctl list | grep -F "$id"
           xcrun simctl io "$udid" screenshot screen.png
+          report="$(xcrun simctl get_app_container "$udid" "$id" data)/Documents/pg-selftest.json"
+          for i in $(seq 1 30); do [ -s "$report" ] && break; sleep 2; done
+          [ -s "$report" ] || { echo 'no self-test report from the app'; exit 1; }
+          cp "$report" selftest.json
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("selftest.json", "utf8"));
+            console.log(JSON.stringify(r, null, 2));
+            const fail = [];
+            if (r.apiClientPricing !== true) fail.push("ProxyGridApi.publicPricing() through the native path");
+            if (r.pricingStatus !== 200) fail.push("GET /public/pricing through the native path should be 200");
+            if (r.statusStatus !== 401) fail.push("unauthenticated GET /vpn/status through the native path should be 401");
+            if (r.otherHostRefused !== true) fail.push("the native path must refuse hosts other than api.proxygrid.net");
+            console.log("page fetch to the API (for comparison, not required):", r.webviewFetchStatus ?? r.webviewFetchError);
+            if (fail.length) { console.error("FAIL: " + fail.join("; ")); process.exit(1); }
+            console.log("native ProxyGrid API path: OK (page origin " + r.origin + ")");
+          '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ios-simulator
-          path: screen.png
+          path: |
+            screen.png
+            selftest.json
           if-no-files-found: ignore
           retention-days: 14
+
+  # The App Store build configuration (Release, iphoneos), archived without signing: proves the
+  # archive compiles before any signing secrets exist. ios-release.yml makes the signed build.
+  archive-check:
+    name: Release archive (unsigned, iphoneos)
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      PROXYGRID_COGNITO_REGION: ${{ vars.PROXYGRID_COGNITO_REGION }}
+      PROXYGRID_USER_POOL_ID: ${{ vars.PROXYGRID_USER_POOL_ID }}
+      PROXYGRID_USER_POOL_CLIENT_ID: ${{ vars.PROXYGRID_USER_POOL_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: npm ci
+      - name: Build the Go library (Tun2socks.xcframework)
+        run: go tool task client:tun2socks:ios
+      - name: Prepare the Cordova iOS project (release)
+        run: npm run action client/src/cordova/setup ios -- --buildMode=release --versionName=1.0.0 --buildNumber=1
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace client/src/cordova/apple/client.xcworkspace -scheme Outline \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/ProxyGridVPN.xcarchive \
+            MARKETING_VERSION=1.0.0 CURRENT_PROJECT_VERSION=1 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" archive | tail -n 40
+      - name: Check the archive
+        run: |
+          set -euo pipefail
+          app=build/ProxyGridVPN.xcarchive/Products/Applications/ProxyGridVPN.app
+          [ -d "$app" ] || app=$(find build/ProxyGridVPN.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -1)
+          echo "app: $app"
+          plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist"; }
+          test "$(plist "$app" CFBundleIdentifier)" = net.proxygrid.vpn.ios
+          test "$(plist "$app" CFBundleShortVersionString)" = 1.0.0
+          ext=$(find "$app/PlugIns" -maxdepth 1 -name '*.appex' | head -1)
+          echo "extension: $ext"
+          test "$(plist "$ext" CFBundleIdentifier)" = net.proxygrid.vpn.ios.VpnExtension
+          test "$(plist "$ext" CFBundleShortVersionString)" = 1.0.0
+          test "$(plist "$ext" CFBundleVersion)" = "$(plist "$app" CFBundleVersion)"
+          test "$(plist "$ext" NSExtension:NSExtensionPointIdentifier)" = com.apple.networkextension.packet-tunnel
+          grep -rqF "$PROXYGRID_USER_POOL_ID" "$app/www" || { echo 'account configuration missing'; exit 1; }
+          grep -qF 'Định tuyến trình duyệt' "$app/www/messages/vi.json" || { echo 'Vietnamese strings missing'; exit 1; }
+          echo 'archive: app and packet-tunnel extension, matching versions, account configuration and Vietnamese strings present'

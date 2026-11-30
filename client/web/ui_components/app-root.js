@@ -394,7 +394,7 @@ export class AppRoot extends mixinBehaviors(
         localize="[[localize]]"
         id="drawer"
         show-quit="[[shouldShowQuitButton]]"
-        data-collection-page-url="https://proxygrid.net/privacy"
+        data-collection-page-url="[[_privacyPageUrl(language)]]"
         show-appearance-view="[[showAppearanceView]]"
       ></root-navigation>
 
@@ -411,7 +411,7 @@ export class AppRoot extends mixinBehaviors(
       <privacy-acknowledgement-dialog
         id="privacyView"
         localize="[[localize]]"
-        privacy-page-url="https://proxygrid.net/privacy"
+        privacy-page-url="[[_privacyPageUrl(language)]]"
       ></privacy-acknowledgement-dialog>
 
       <auto-connect-dialog
@@ -910,6 +910,12 @@ export class AppRoot extends mixinBehaviors(
     return Object.values(languagesAvailable).sort((a, b) => {
       return a.name > b.name ? 1 : -1;
     });
+  }
+
+  _privacyPageUrl(language) {
+    return language === 'vi'
+      ? 'https://proxygrid.net/vi/privacy'
+      : 'https://proxygrid.net/privacy';
   }
 
   _computeUseAltAccessMessage(language) {

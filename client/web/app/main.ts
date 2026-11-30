@@ -191,7 +191,8 @@ export function main(platform: OutlinePlatform) {
         environmentVars,
         secretStorage,
         serverRepo,
-        desktop ? url => desktop.diagnoseConnection(url) : undefined
+        desktop ? url => desktop.diagnoseConnection(url) : undefined,
+        platform.getApiFetch?.()
       );
       app.attachProxyGrid(
         account,
@@ -218,7 +219,8 @@ function createProxyGrid(
   env: EnvironmentVariables,
   secretStorage: Storage,
   serverRepo: ServerRepository,
-  diagnose?: (url: string) => Promise<string | null>
+  diagnose?: (url: string) => Promise<string | null>,
+  apiFetch?: typeof fetch
 ) {
   const configured = !!(
     env.PROXYGRID_COGNITO_REGION &&
@@ -250,7 +252,7 @@ function createProxyGrid(
   const api = new ProxyGridApi(
     () => session.getIdToken(),
     env.PROXYGRID_API_URL || undefined,
-    undefined,
+    apiFetch,
     undefined,
     () => installationId.get()
   );

@@ -15,6 +15,7 @@
 import {Localizer} from '@outline/infrastructure/i18n';
 import {OperationTimedOut} from '@outline/infrastructure/timeout_promise';
 
+import {BRAND} from './brand';
 import {Clipboard} from './clipboard';
 import {EnvironmentVariables} from './environment';
 import * as config from './outline_server_repository/config';
@@ -337,15 +338,12 @@ export class App {
       // Fall through to `error-unexpected` for other platforms.
       toastMessage = this.localize('outline-plugin-error-antivirus');
       buttonMessage = this.localize('fix-this');
-      buttonLink =
-        'https://support.getoutline.org/client/troubleshooting/firewall-errors';
+      buttonLink = `mailto:${BRAND.supportEmail}`;
     } else if (error instanceof errors.ConfigureSystemProxyFailure) {
       toastMessage = this.localize('outline-plugin-error-routing-tables');
       buttonMessage = this.localize('contact-page-title');
-      buttonHandler = () => {
-        // TODO: Drop-down has no selected item, why not?
-        this.rootEl.changePage('contact');
-      };
+      // Support is by email (the inherited feedback form sends nowhere without crash reporting).
+      buttonLink = `mailto:${BRAND.supportEmail}`;
     } else if (error instanceof errors.NoAdminPermissions) {
       toastMessage = this.localize('outline-plugin-error-admin-permissions');
     } else if (error instanceof errors.UnsupportedRoutingTable) {
