@@ -31,6 +31,12 @@ extension always get the same version and build number.
   and Manage plan links, and any server link to pricing goes to the website's VPN page instead.
   Plans bought on proxygrid.net still work in the app (3.1.3(b), multiplatform services).
 - **Browser Routing** is desktop-only; the iOS app says so on the ProxyGrid tab.
+- **ProxyGrid API requests go through native HTTP on iOS.** The app's page runs at
+  `app://localhost`, which API Gateway cannot allow in its CORS rules (it accepts only http(s)
+  origins). So `ProxyGridApi` uses the plugin's `apiRequest` (URLSession, cookie-less, only
+  `https://api.proxygrid.net`). Sign-in (Cognito) and everything else use the page as before. The
+  simulator job proves it: the app, launched with `-pgSelfTest`, reports `/public/pricing` = 200 and
+  an unauthenticated `/vpn/status` = 401 through the native path.
 - **Account deletion** (5.1.1(v)): because accounts can be created through the app's sign-up link,
   App Review requires a way to start account deletion from the app (a link to a deletion page is
   enough). This needs a deletion page on proxygrid.net before review; see the checklist.
@@ -47,11 +53,27 @@ the app group `group.net.proxygrid.vpn`. Development provisioning profiles with 
 All files go to `/Volumes/DATA/Working/outline/.security-work/ios/` (not a git repository). Never
 commit or paste them anywhere.
 
-1. **Organization membership** (App Review 5.4 requires VPN apps to come from an organization:
-   <https://developer.apple.com/app-store/review/guidelines/#vpn-apps>). In
-   <https://developer.apple.com/account> > Membership details, check **Entity type**. If it says
-   Individual, enroll the business as an organization first (needs a D-U-N-S number):
-   <https://developer.apple.com/programs/enroll/>.
+**Status (owner decision): get an Organization developer account.** Apple accepts VPN apps only
+from organizations (guideline 5.4), and the Phu Duc membership is an individual one. Until the
+organization account exists, `ios-release.yml` can still produce a signed build, and **internal**
+TestFlight testing on the owner's own devices is possible once a distribution certificate exists.
+App Store submission and external TestFlight wait for the organization account.
+
+1. **Organization enrollment** (do this first): <https://developer.apple.com/programs/enroll/>
+   - A **legal entity** (company or organization) that can sign contracts with Apple. Sole
+     proprietorships and trade names don't qualify.
+   - A **D-U-N-S number** for that entity. Look it up or request one free at
+     <https://developer.apple.com/enroll/duns-lookup/>; it can take up to a few weeks.
+   - A **public website** on the organization's domain (proxygrid.net), and an Apple Account email
+     on that domain is recommended.
+   - The enrolling person must have legal authority to bind the organization.
+   - Either **convert the existing Phu Duc membership** to an organization, by asking Apple through
+     <https://developer.apple.com/contact/> (Membership and Account). This keeps the team ID
+     `797NU6L392`, the registered bundle IDs and profiles, so nothing changes in the project.
+   - Or **enroll a new organization account**. The new team ID must then go into the Xcode
+     projects (`DEVELOPMENT_TEAM`) and `ios-release.yml` (`TEAM_ID`), and the bundle IDs
+     `net.proxygrid.vpn.ios*` and the app group must be moved to the new team (or new IDs chosen).
+   - Converting is simpler for this project.
 2. **App IDs**: at <https://developer.apple.com/account/resources/identifiers/list> confirm that
    `net.proxygrid.vpn.ios` and `net.proxygrid.vpn.ios.VpnExtension` have **Network Extensions** and
    **App Groups** (`group.net.proxygrid.vpn`) enabled. They already do for the development profiles.

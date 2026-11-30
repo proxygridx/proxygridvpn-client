@@ -79,15 +79,35 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$app"
-          xcrun simctl launch "$udid" "$id"
+          # -pgSelfTest: the app checks its native ProxyGrid API path (unauthenticated requests
+          # only) and writes the results to its Documents folder.
+          xcrun simctl launch "$udid" "$id" -pgSelfTest
           sleep 20
           xcrun simctl spawn "$udid" launchctl list | grep -F "$id"
           xcrun simctl io "$udid" screenshot screen.png
+          report="$(xcrun simctl get_app_container "$udid" "$id" data)/Documents/pg-selftest.json"
+          for i in $(seq 1 30); do [ -s "$report" ] && break; sleep 2; done
+          [ -s "$report" ] || { echo 'no self-test report from the app'; exit 1; }
+          cp "$report" selftest.json
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("selftest.json", "utf8"));
+            console.log(JSON.stringify(r, null, 2));
+            const fail = [];
+            if (r.apiClientPricing !== true) fail.push("ProxyGridApi.publicPricing() through the native path");
+            if (r.pricingStatus !== 200) fail.push("GET /public/pricing through the native path should be 200");
+            if (r.statusStatus !== 401) fail.push("unauthenticated GET /vpn/status through the native path should be 401");
+            if (r.otherHostRefused !== true) fail.push("the native path must refuse hosts other than api.proxygrid.net");
+            console.log("page fetch to the API (for comparison, not required):", r.webviewFetchStatus ?? r.webviewFetchError);
+            if (fail.length) { console.error("FAIL: " + fail.join("; ")); process.exit(1); }
+            console.log("native ProxyGrid API path: OK (page origin " + r.origin + ")");
+          '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: ios-simulator
-          path: screen.png
+          path: |
+            screen.png
+            selftest.json
           if-no-files-found: ignore
           retention-days: 14
 
