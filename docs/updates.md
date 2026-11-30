@@ -55,7 +55,7 @@ by itself. **Remind me later** hides a version's notice for 24 hours.
 3. Run, locally, with your own AWS credentials:
 
    ```bash
-   scripts/updates/publish-manifest.sh proxygridvpn-v1.0.0-beta.4
+   scripts/updates/publish-manifest.sh proxygridvpn-v1.0.0-beta.5
    ```
 
    It verifies the signature and re-downloads every installer from the published release to check
@@ -69,8 +69,9 @@ by itself. **Remind me later** hides a version's notice for 24 hours.
 1.0.0-beta.3 still contains electron-updater, which polls that address; it would download such a
 file's installer and install it on quit with no signature check.
 
-**1.0.0-beta.4 is the first version with in-app updates.** Users of 1.0.0-beta.3 and earlier
-install it manually once.
+**1.0.0-beta.5 is the first version with in-app updates.** Users of 1.0.0-beta.3 and earlier
+install it manually once (there is no Windows 1.0.0-beta.4; that number was used only for an
+Android build).
 
 ## Signing key
 
