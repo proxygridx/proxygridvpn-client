@@ -35,6 +35,8 @@ be signed with a Developer ID.
    - If the installer did not finish, the next start shows "The update didn't finish. Your
      previous version is still installed" with **Try again** and **Open installer** (the verified
      installer, in its normal wizard).
+   - The new version deletes the downloaded installer. While the finishing installer still holds
+     the file, it retries; if the app is closed first, it resumes on the next start.
 5. **Nothing is lost.** Settings, servers and keys, the account session, the installation ID and
    Browser Routing settings live in the app's data folder, `%APPDATA%\Outline` (a name kept from
    the open-source Outline client), which the installer keeps. The

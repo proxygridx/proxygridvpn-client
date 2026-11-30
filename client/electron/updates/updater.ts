@@ -135,6 +135,8 @@ interface Persisted {
   lastIssuedAt?: Partial<Record<Channel, number>>;
   snoozes?: Record<string, number>;
   lastCheckAt?: number;
+  /** The installer of a finished update still has to be deleted (survives restarts). */
+  cleanupDownloads?: boolean;
 }
 
 interface Pending {
@@ -238,28 +240,41 @@ export class Updater {
     if (pending) {
       if (pending.to === this.deps.currentVersion) {
         this.state.justUpdated = {from: pending.from, to: pending.to};
+        // The installer that just ran may still be finishing (its file locked on Windows), and the
+        // app may be closed before the file can be deleted, so the cleanup is recorded first and
+        // resumed on later starts until it succeeds. A failure never stops the updater.
+        this.persisted.cleanupDownloads = true;
+        await this.save().catch(() => {});
         await fs.promises
           .rm(this.file('pending.json'), {force: true})
           .catch(() => {});
-        // The installer that just ran may still be finishing (its file locked on Windows), so the
-        // downloaded installer is removed with retries, and a failure never stops the updater.
-        void this.removeDownloads();
       } else {
         // The installer did not finish (or was closed). This version still works; offer the
         // verified installer again.
         this.state.updateDidNotFinish = {to: pending.to};
       }
     }
+    if (this.persisted.cleanupDownloads) void this.removeDownloads();
     this.deps.onChange(this.state);
   }
 
+  /** Deletes the finished update's installer, retrying while it is locked. */
   private async removeDownloads(attempts = 10, delayMs = 30000): Promise<void> {
     for (let i = 0; i < attempts; i++) {
+      // A newer update is being downloaded into the same folder: leave it to that update, whose
+      // own install cleans the folder up.
+      if (this.busy || ['downloading', 'ready'].includes(this.state.phase)) {
+        delete this.persisted.cleanupDownloads;
+        await this.save().catch(() => {});
+        return;
+      }
       try {
         await fs.promises.rm(this.file('download'), {
           recursive: true,
           force: true,
         });
+        delete this.persisted.cleanupDownloads;
+        await this.save().catch(() => {});
         return;
       } catch {
         await new Promise<void>(r => {
