@@ -454,6 +454,97 @@ class OutlinePlugin: CDVPlugin {
     sendSuccess(callbackId: command.callbackId)
   }
 
+  // MARK: - ProxyGrid API over native HTTP
+
+  // The app's page (app://localhost) cannot pass the CORS rules of api.proxygrid.net: API Gateway
+  // accepts only http(s) origins. So the app sends its ProxyGrid API requests through URLSession.
+  // Only HTTPS requests to api.proxygrid.net are allowed, and no cookies are stored or sent.
+  private static let kApiHost = "api.proxygrid.net"
+  private static let kApiMethods: Set<String> = ["GET", "POST", "PUT", "DELETE"]
+  private lazy var apiSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieAcceptPolicy = .never
+    config.httpShouldSetCookies = false
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.timeoutIntervalForRequest = 20
+    return URLSession(configuration: config)
+  }()
+
+  /// args: method, url, headers ({name: value}), body (string or null).
+  /// Result: {status, headers: {content-type, retry-after}, body}.
+  func apiRequest(_ command: CDVInvokedUrlCommand) {
+    guard let method = (command.argument(at: 0) as? String)?.uppercased(),
+          OutlinePlugin.kApiMethods.contains(method),
+          let urlString = command.argument(at: 1) as? String,
+          let url = URL(string: urlString),
+          url.scheme == "https",
+          url.host == OutlinePlugin.kApiHost,
+          url.user == nil, url.password == nil
+    else {
+      return sendError(
+        "Only HTTPS requests to \(OutlinePlugin.kApiHost) are allowed",
+        callbackId: command.callbackId
+      )
+    }
+    var request = URLRequest(url: url)
+    request.httpMethod = method
+    if let headers = command.argument(at: 2) as? [String: String] {
+      for (name, value) in headers where name.lowercased() != "cookie" {
+        request.setValue(value, forHTTPHeaderField: name)
+      }
+    }
+    if let body = command.argument(at: 3) as? String {
+      request.httpBody = Data(body.utf8)
+    }
+    apiSession.dataTask(with: request) { [weak self] data, response, error in
+      guard let self = self else { return }
+      if let error = error {
+        return self.sendError(
+          "network: \(error.localizedDescription)",
+          callbackId: command.callbackId
+        )
+      }
+      guard let http = response as? HTTPURLResponse else {
+        return self.sendError("network: no HTTP response", callbackId: command.callbackId)
+      }
+      var headers: [String: String] = [:]
+      for name in ["Content-Type", "Retry-After"] {
+        if let value = http.value(forHTTPHeaderField: name) {
+          headers[name.lowercased()] = value
+        }
+      }
+      let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+      let payload: [String: Any] = ["status": http.statusCode, "headers": headers, "body": body]
+      let result = CDVPluginResult(status: CDVCommandStatus_OK, messageAs: payload)
+      self.send(pluginResult: result, callbackId: command.callbackId, keepCallback: false)
+    }.resume()
+  }
+
+  // MARK: - CI self-test of the native API path
+
+  // The iOS Simulator job launches the app with -pgSelfTest; the web app then makes unauthenticated
+  // requests through the native path and reports the results to a file in the app's own Documents
+  // folder, which CI reads. Users cannot pass launch arguments, and nothing secret is involved.
+  func selfTestRequested(_ command: CDVInvokedUrlCommand) {
+    let requested = ProcessInfo.processInfo.arguments.contains("-pgSelfTest")
+    sendSuccess(requested ? "1" : "", callbackId: command.callbackId)
+  }
+
+  func selfTestReport(_ command: CDVInvokedUrlCommand) {
+    guard ProcessInfo.processInfo.arguments.contains("-pgSelfTest"),
+          let json = command.argument(at: 0) as? String,
+          let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    else {
+      return sendSuccess(callbackId: command.callbackId)
+    }
+    try? json.write(
+      to: dir.appendingPathComponent("pg-selftest.json"),
+      atomically: true,
+      encoding: .utf8
+    )
+    sendSuccess(callbackId: command.callbackId)
+  }
+
   // MARK: - Callback helpers
 
   private func sendSuccess(callbackId: String, keepCallback: Bool = false) {

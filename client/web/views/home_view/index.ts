@@ -22,9 +22,15 @@ import {
   isQuotaBlocked,
   type ProxyGridAccountState,
 } from '../../app/proxygrid/account';
-import {formatBytes, regionLabel, regionList} from '../../app/proxygrid/api';
+import {formatBytes, regionLabel} from '../../app/proxygrid/api';
 import type {BrowserRoutingController} from '../../app/proxygrid/browser_routing';
-import {freeNotice, vpnPageUrl} from '../../app/proxygrid/free_activation';
+import {
+  accountDeletionUrl,
+  freeNotice,
+  vpnPageUrl,
+} from '../../app/proxygrid/free_activation';
+import {locationChoices} from '../../app/proxygrid/location_list';
+import {isStoreBuild, storeSafeUrl} from '../../app/store_rules';
 import './browser_routing_panel';
 import '../updates_view/update_panel';
 import type {UpdateService} from '../../app/updates';
@@ -519,7 +525,10 @@ export class HomeView extends LitElement {
       <span>${n.messageKey ? this.t(n.messageKey, n.message) : n.message}</span>
       <a
         class="action"
-        href=${n.url ?? vpnPageUrl(this.language)}
+        href=${storeSafeUrl(
+          n.url ?? vpnPageUrl(this.language),
+          vpnPageUrl(this.language)
+        )}
         target="_blank"
         rel="noopener"
         >${this.t(n.buttonKey, n.button)}</a
@@ -535,7 +544,10 @@ export class HomeView extends LitElement {
     return html`<p class="error" role="alert">
       ${a.error}
       ${a.errorActionUrl
-        ? html`<a href=${a.errorActionUrl} target="_blank" rel="noopener"
+        ? html`<a
+            href=${storeSafeUrl(a.errorActionUrl, vpnPageUrl(this.language))}
+            target="_blank"
+            rel="noopener"
             >${this.t('proxygridvpn-error-action', 'Open ProxyGrid')}</a
           >`
         : nothing}
@@ -748,51 +760,61 @@ export class HomeView extends LitElement {
               'proxygridvpn-over-quota',
               'Your data allowance for this period is used up.'
             )}
-            <a href=${BRAND.pricingUrl} target="_blank" rel="noopener"
-              >${this.t('proxygridvpn-upgrade', 'Upgrade')}</a
-            >
+            ${isStoreBuild()
+              ? nothing
+              : html`<a href=${BRAND.pricingUrl} target="_blank" rel="noopener"
+                  >${this.t('proxygridvpn-upgrade', 'Upgrade')}</a
+                >`}
           </div>`
         : nothing}
     </div>`;
   }
 
   private renderRegions() {
-    const statusByRegion = new Map(
-      (this.account?.status?.regions ?? []).map(r => [r.region, r])
+    const choices = locationChoices(
+      this.account?.locations,
+      this.account?.status,
+      this.account?.activeRegions
     );
     return html`<div>
       <p class="section-title">
         ${this.t('proxygridvpn-location', 'Location')}
       </p>
       <div class="regions">
-        ${regionList(this.account?.status, this.account?.activeRegions).map(
-          ({region, label}) => {
-            const rs = statusByRegion.get(region);
-            const up = rs?.node_status === 'active';
-            const down = rs?.node_status === 'down';
-            const available = !!rs;
-            const meta = up
-              ? this.t('proxygridvpn-region-online', 'Online')
-              : down
-                ? this.t('proxygridvpn-region-degraded', 'Degraded')
-                : this.t('proxygridvpn-region-soon', 'Coming soon');
-            return html`<button
-              class="region"
-              aria-pressed=${this.account?.selectedRegion === region
-                ? 'true'
-                : 'false'}
-              ?disabled=${!available && !!this.account?.status}
-              @click=${() => emit(this, 'ProxyGridSelectRegion', {region})}
-            >
-              <span class=${classMap({dot: true, up, down})}></span>
-              <span>
-                <div class="name">${label}</div>
-                <div class="meta">${meta}</div>
-              </span>
-            </button>`;
-          }
-        )}
+        ${choices.map(({region, label, countryLabel, state}) => {
+          const up = state === 'up';
+          const down = state === 'down';
+          const status = up
+            ? this.t('proxygridvpn-region-online', 'Online')
+            : down
+              ? this.t('proxygridvpn-region-degraded', 'Degraded')
+              : this.t('proxygridvpn-region-soon', 'Coming soon');
+          return html`<button
+            class="region"
+            aria-pressed=${this.account?.selectedRegion === region
+              ? 'true'
+              : 'false'}
+            ?disabled=${!up && !down && !!this.account?.status}
+            @click=${() => emit(this, 'ProxyGridSelectRegion', {region})}
+          >
+            <span class=${classMap({dot: true, up, down})}></span>
+            <span>
+              <div class="name">${label}</div>
+              <div class="meta">
+                ${countryLabel ? `${countryLabel} · ${status}` : status}
+              </div>
+            </span>
+          </button>`;
+        })}
       </div>
+      ${this.browserRouting
+        ? nothing
+        : html`<p class="notice">
+            ${this.t(
+              'proxygridvpn-browser-routing-desktop-only',
+              'Browser Routing (a different exit IP for each browser) is available in the ProxyGridVPN desktop app.'
+            )}
+          </p>`}
     </div>`;
   }
 
@@ -872,16 +894,18 @@ export class HomeView extends LitElement {
                 renews.toLocaleDateString()
               )}
         </span>
-        <span class="links">
-          <a href=${BRAND.dashboardUrl} target="_blank" rel="noopener"
-            >${this.t('proxygridvpn-billing', 'Billing')}</a
-          >
-          <a href=${BRAND.pricingUrl} target="_blank" rel="noopener"
-            >${s.plan.id === 'free'
-              ? this.t('proxygridvpn-upgrade', 'Upgrade')
-              : this.t('proxygridvpn-manage-plan', 'Manage plan')}</a
-          >
-        </span>
+        ${isStoreBuild()
+          ? nothing
+          : html`<span class="links">
+              <a href=${BRAND.dashboardUrl} target="_blank" rel="noopener"
+                >${this.t('proxygridvpn-billing', 'Billing')}</a
+              >
+              <a href=${BRAND.pricingUrl} target="_blank" rel="noopener"
+                >${s.plan.id === 'free'
+                  ? this.t('proxygridvpn-upgrade', 'Upgrade')
+                  : this.t('proxygridvpn-manage-plan', 'Manage plan')}</a
+              >
+            </span>`}
       </div>
       ${this.account?.stale && this.account.error
         ? html`<p class="error" role="alert">${this.account.error}</p>`
@@ -916,6 +940,13 @@ export class HomeView extends LitElement {
             'Reset installation ID'
           )}
         </button>
+        <a
+          class="link"
+          href=${accountDeletionUrl(this.language)}
+          target="_blank"
+          rel="noopener"
+          >${this.t('proxygridvpn-delete-account', 'Delete account')}</a
+        >
         <button class="link" @click=${() => emit(this, 'ProxyGridSignOut')}>
           ${this.t('proxygridvpn-sign-out', 'Sign out')}
         </button>

@@ -111,9 +111,11 @@ function setup(now: number | (() => number) = 0) {
     'createKey',
     'keyAccess',
     'plans',
+    'locations',
   ]);
   api.status.and.resolveTo(status());
   api.plans.and.resolveTo({plans: []});
+  api.locations.and.resolveTo(null);
   api.createKey.and.resolveTo({
     key: {key_id: 'k1', region: 'ap-northeast-1', status: 'active'},
     ssconf_url:

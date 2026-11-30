@@ -42,6 +42,9 @@ export interface OutlinePlatform {
   // has none (browser dev build); local storage is used then.
   getSecretBackend?(): SecretBackend | undefined;
 
+  // A fetch() for the ProxyGrid API when the page's own fetch cannot reach it (iOS: CORS).
+  getApiFetch?(): typeof fetch | undefined;
+
   // Desktop-only integration with ProxyGrid Browser (sign-in handoff). Undefined on mobile.
   getDesktopIntegration?(): DesktopIntegration | undefined;
 }

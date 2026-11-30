@@ -16,6 +16,11 @@ import {customElement, property} from 'lit/decorators.js';
 
 import privacyLock from '../../../assets/privacy-lock.png';
 
+// English defaults for languages without a ProxyGridVPN translation (only en and vi have one).
+const PRIVACY_TITLE = 'Your privacy with ProxyGridVPN';
+const PRIVACY_TEXT =
+  "Signing in uses your ProxyGrid account email address. We count your data use for your plan, and the app keeps a random installation ID to keep the Free plan fair. Our servers keep technical logs (such as IP addresses and timestamps) for up to 90 days. We don't sell your data, and the app doesn't send crash reports or analytics.";
+
 @customElement('privacy-acknowledgement-dialog')
 export class PrivacyAcknowledgementDialog extends LitElement {
   @property({type: Object}) localize!: (key: string) => string;
@@ -109,8 +114,8 @@ export class PrivacyAcknowledgementDialog extends LitElement {
           <figure>
             <img alt="Privacy lock" src="${privacyLock}" />
           </figure>
-          <h2>${this.localize('privacy-title')}</h2>
-          <p>${this.localize('privacy-text')}</p>
+          <h2>${this.t('proxygridvpn-privacy-title', PRIVACY_TITLE)}</h2>
+          <p>${this.t('proxygridvpn-privacy-text', PRIVACY_TEXT)}</p>
         </article>
         <fieldset slot="actions">
           <a href="${this.privacyPageUrl}">${this.localize('learn-more')}</a>
@@ -120,6 +125,12 @@ export class PrivacyAcknowledgementDialog extends LitElement {
         </fieldset>
       </md-dialog>
     `;
+  }
+
+  /** The translation, or the English default (a missing key comes back as the key itself). */
+  private t(key: string, fallback: string): string {
+    const v = this.localize?.(key);
+    return v && v !== key ? v : fallback;
   }
 
   private handleAcknowledgement() {

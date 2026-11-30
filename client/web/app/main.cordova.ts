@@ -31,6 +31,8 @@ import {VpnApi} from './outline_server_repository/vpn';
 import {CordovaVpnApi} from './outline_server_repository/vpn.cordova';
 import {OutlinePlatform} from './platform';
 import {OUTLINE_PLUGIN_NAME, pluginExec} from './plugin.cordova';
+import {ProxyGridApi} from './proxygrid/api';
+import {nativeApiFetch, NativeResponse} from './proxygrid/native_fetch';
 import {SecretBackend} from './secure_storage';
 import {AbstractUpdater} from './updater';
 import * as interceptors from './url_interceptor';
@@ -55,7 +57,10 @@ class CordovaErrorReporter extends SentryErrorReporter {
     // Initializes the error reporting framework with the supplied credentials.
     // TODO(fortuna): This is an Promise that is not waited for and can cause a race condition.
     // We should fix it with an async factory function for the Reporter.
-    pluginExec<void>('initializeErrorReporting', dsn).catch(console.error);
+    // Without a DSN (ProxyGridVPN builds have none) native crash reporting is never started.
+    if (dsn) {
+      pluginExec<void>('initializeErrorReporting', dsn).catch(console.error);
+    }
   }
 
   async sendFeedback(
@@ -132,6 +137,10 @@ class CordovaPlatform implements OutlinePlatform {
     return new NoOpVpnInstaller();
   }
 
+  getApiFetch(): typeof fetch | undefined {
+    return isApplePlatform() ? appleApiFetch() : undefined;
+  }
+
   getSecretBackend(): SecretBackend | undefined {
     if (!hasDeviceSupport) {
       return undefined;
@@ -166,9 +175,81 @@ window.handleOpenURL = (url: string) => {
   appleLaunchUrl = url;
 };
 
+function isApplePlatform() {
+  return cordova.platformId === 'ios' || cordova.platformId === 'osx';
+}
+
+// ProxyGrid API requests through the plugin's native HTTP (only https://api.proxygrid.net).
+function appleApiFetch(): typeof fetch {
+  return nativeApiFetch((method, url, headers, body) =>
+    pluginExec<NativeResponse>('apiRequest', method, url, headers, body)
+  );
+}
+
+// CI only (the iOS Simulator job launches the app with -pgSelfTest): proves that ProxyGrid API
+// requests go through the native path, and shows what the page's own fetch gets. Unauthenticated
+// requests only; the report goes to a file in the app's own Documents folder.
+async function runSelfTestIfRequested() {
+  if (!isApplePlatform()) return;
+  try {
+    if (!(await pluginExec<string>('selfTestRequested'))) return;
+  } catch {
+    return;
+  }
+  const out: Record<string, unknown> = {origin: location.origin};
+  const native = appleApiFetch();
+  const base = 'https://api.proxygrid.net';
+  try {
+    const pricing = await new ProxyGridApi(
+      async () => null,
+      base,
+      native
+    ).publicPricing();
+    out.apiClientPricing = typeof pricing?.currency === 'string';
+  } catch (e) {
+    out.apiClientPricingError = String(e);
+  }
+  try {
+    const r = await native(`${base}/public/pricing`);
+    out.pricingStatus = r.status;
+  } catch (e) {
+    out.pricingError = String(e);
+  }
+  try {
+    const r = await native(`${base}/vpn/status`, {
+      headers: {Authorization: 'Bearer invalid'},
+    });
+    out.statusStatus = r.status;
+  } catch (e) {
+    out.statusError = String(e);
+  }
+  try {
+    const r = await fetch(`${base}/vpn/status`, {
+      headers: {Authorization: 'Bearer invalid'},
+    });
+    out.webviewFetchStatus = r.status;
+  } catch (e) {
+    out.webviewFetchError = String(e);
+  }
+  try {
+    await pluginExec<void>(
+      'apiRequest',
+      'GET',
+      'https://example.com/',
+      {},
+      null
+    );
+    out.otherHostRefused = false;
+  } catch {
+    out.otherHostRefused = true;
+  }
+  await pluginExec<void>('selfTestReport', JSON.stringify(out)).catch(() => {});
+}
+
 // https://cordova.apache.org/docs/en/latest/cordova/events/events.html#deviceready
 document.addEventListener('deviceready', async () => {
   installDefaultMethodChannel(new CordovaMethodChannel());
+  void runSelfTestIfRequested();
   try {
     await main(new CordovaPlatform());
   } catch (e) {
