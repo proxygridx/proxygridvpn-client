@@ -79,6 +79,7 @@
   "privacy": "Quyền riêng tư",
   "privacy-text": "Một số thông tin kỹ thuật sẽ được gửi cùng khi bạn gửi ý kiến phản hồi nếu có ứng dụng bị lỗi hoặc trục trặc, hoặc nếu quản trị viên máy chủ đồng ý chia sẻ dữ liệu sử dụng máy chủ ẩn danh.",
   "privacy-title": "ProxyGridVPN sẽ không bao giờ thu thập thông tin cá nhân của bạn",
+  "proxygridvpn-browser-routing-desktop-only": "Định tuyến trình duyệt (mỗi trình duyệt một IP thoát riêng) có trong ứng dụng ProxyGridVPN cho máy tính.",
   "quit": "Thoát",
   "reconnecting-server-state": "Đang kết nối lại...",
   "save": "lưu",

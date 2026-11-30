@@ -24,8 +24,9 @@ import {
   VpnStatus,
 } from './api';
 import {userMessage} from './errors';
-import {isIPv4} from './exits';
+import {CatalogCountry, catalogFromLocations, isIPv4} from './exits';
 import {awaitingVerification} from './free_activation';
+import {liveLocations, locationChoices} from './location_list';
 import {ProxyGridSession, SessionState} from './session';
 import {ServerAlreadyAdded} from '../../model/errors';
 
@@ -35,6 +36,8 @@ export interface ProxyGridAccountState {
   status: VpnStatus | null;
   /** Regions with an active node (GET /vpn/plans), or null before they are loaded. */
   activeRegions: ActiveRegion[] | null;
+  /** Countries and locations from the exit pools API (GET /vpn/locations), or null without it. */
+  locations: CatalogCountry[] | null;
   loading: boolean;
   error: string | null;
   selectedRegion: string;
@@ -138,6 +141,7 @@ export class ProxyGridAccount {
       session: session.state,
       status: null,
       activeRegions: null,
+      locations: null,
       loading: false,
       error: null,
       selectedRegion: region,
@@ -204,23 +208,25 @@ export class ProxyGridAccount {
       this.inflight = (async () => {
         this.update({loading: true});
         try {
-          const [status, activeRegions] = await Promise.all([
+          const [status, activeRegions, locations] = await Promise.all([
             this.withAuthRetry(() => this.api.status()),
             // The active-region list is optional: keep the last one if it fails.
             this.api
               .plans()
               .then(p => p.regions ?? null)
               .catch(() => this.state.activeRegions),
+            // Locations from the exit pools API (null on a backend without it).
+            this.api
+              .locations()
+              .then(r => (r ? catalogFromLocations(r).countries : null))
+              .catch(() => this.state.locations),
           ]);
           this.lastStatusAt = this.now();
           // Only some regions are live. If the saved choice is not one of them, move to the
           // first live region so one tap connects.
-          const live =
-            activeRegions && activeRegions.length > 0
-              ? activeRegions.map(r => r.region)
-              : status.regions
-                  .filter(r => r.node_status === 'active')
-                  .map(r => r.region);
+          const live = liveLocations(
+            locationChoices(locations, status, activeRegions)
+          );
           if (live.length > 0 && !live.includes(this.state.selectedRegion)) {
             this.prefs.set(SELECTED_REGION_PREF, live[0]);
             this.state = {...this.state, selectedRegion: live[0]};
@@ -228,6 +234,7 @@ export class ProxyGridAccount {
           this.update({
             status,
             activeRegions,
+            locations,
             error: null,
             errorActionUrl: null,
             stale: false,
