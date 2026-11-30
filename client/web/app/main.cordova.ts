@@ -57,7 +57,10 @@ class CordovaErrorReporter extends SentryErrorReporter {
     // Initializes the error reporting framework with the supplied credentials.
     // TODO(fortuna): This is an Promise that is not waited for and can cause a race condition.
     // We should fix it with an async factory function for the Reporter.
-    pluginExec<void>('initializeErrorReporting', dsn).catch(console.error);
+    // Without a DSN (ProxyGridVPN builds have none) native crash reporting is never started.
+    if (dsn) {
+      pluginExec<void>('initializeErrorReporting', dsn).catch(console.error);
+    }
   }
 
   async sendFeedback(
