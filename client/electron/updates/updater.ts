@@ -442,7 +442,9 @@ export class Updater {
         this.set({phase: 'ready', progress: null});
       } else if (!sameAsBefore && this.state.settings.autoDownload) {
         // After this check releases the busy lock.
-        setTimeout(() => void this.download(), 0);
+        setTimeout((): void => {
+          void this.download();
+        }, 0);
       }
     } catch (e) {
       // A failed re-check never discards an update that is already available or verified.
