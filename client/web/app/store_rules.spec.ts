@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {isAppleStoreBuild, storeSafeUrl} from './store_rules';
+import {isStoreBuild, storeSafeUrl} from './store_rules';
 
 describe('store rules', () => {
   const g = globalThis as {cordova?: {platformId?: string}};
@@ -21,27 +21,35 @@ describe('store rules', () => {
     g.cordova = saved;
   });
 
-  it('keeps every link outside Apple store builds', () => {
-    g.cordova = {platformId: 'android'};
-    expect(isAppleStoreBuild()).toBeFalse();
-    expect(storeSafeUrl('https://proxygrid.net/pricing', 'x')).toEqual(
-      'https://proxygrid.net/pricing'
-    );
+  it('keeps every link outside store builds', () => {
+    for (const cordova of [undefined, {platformId: 'browser'}]) {
+      g.cordova = cordova;
+      expect(isStoreBuild()).toBeFalse();
+      expect(storeSafeUrl('https://proxygrid.net/pricing', 'x')).toEqual(
+        'https://proxygrid.net/pricing'
+      );
+    }
   });
 
-  it('replaces purchase links on iOS and the Mac Catalyst app', () => {
-    for (const platformId of ['ios', 'osx']) {
+  it('replaces purchase links on iOS, the Mac Catalyst app and Android', () => {
+    for (const platformId of ['ios', 'osx', 'android']) {
       g.cordova = {platformId};
-      expect(isAppleStoreBuild()).toBeTrue();
+      expect(isStoreBuild()).toBeTrue();
       expect(storeSafeUrl('https://proxygrid.net/pricing', 'vpn')).toEqual(
         'vpn'
       );
       expect(storeSafeUrl('https://proxygrid.net/vi/pricing', 'vpn')).toEqual(
         'vpn'
       );
+      expect(storeSafeUrl('https://proxygrid.net/checkout/pro', 'vpn')).toEqual(
+        'vpn'
+      );
       expect(storeSafeUrl('https://proxygrid.net/login', 'vpn')).toEqual(
         'https://proxygrid.net/login'
       );
+      expect(
+        storeSafeUrl('https://proxygrid.net/dashboard/account#delete', 'vpn')
+      ).toEqual('https://proxygrid.net/dashboard/account#delete');
       expect(storeSafeUrl('not a url', 'vpn')).toEqual('vpn');
     }
   });

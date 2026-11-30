@@ -13,19 +13,21 @@
 // limitations under the License.
 
 /**
- * Apple App Store builds (iOS, and the Mac Catalyst app) must not link to purchases made outside
- * the App Store (App Review guideline 3.1.1). Plans bought on proxygrid.net still work in the app
- * (3.1.3(b), multiplatform services); the app only hides links that lead to buying or upgrading.
+ * Store builds must not steer users to purchases of digital goods made outside the store:
+ * Apple App Store builds (iOS, and the Mac Catalyst app; App Review guideline 3.1.1) and Google
+ * Play builds (the Android app; Payments policy). Plans bought on proxygrid.net still work in the
+ * app after sign-in (Apple 3.1.3(b) multiplatform services; Play consumption-only apps); the app
+ * only hides links that lead to buying or upgrading.
  */
-export function isAppleStoreBuild(): boolean {
+export function isStoreBuild(): boolean {
   const id = (globalThis as {cordova?: {platformId?: string}}).cordova
     ?.platformId;
-  return id === 'ios' || id === 'osx';
+  return id === 'ios' || id === 'osx' || id === 'android';
 }
 
-/** A link the app may show: on Apple store builds, pricing/checkout links go to the VPN page. */
+/** A link the app may show: on store builds, pricing/checkout links go to the VPN page. */
 export function storeSafeUrl(url: string, fallback: string): string {
-  if (!isAppleStoreBuild()) return url;
+  if (!isStoreBuild()) return url;
   try {
     const p = new URL(url).pathname;
     return /(^|\/)(pricing|checkout|billing|upgrade)(\/|$)/.test(p)

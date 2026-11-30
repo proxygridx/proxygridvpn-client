@@ -30,7 +30,7 @@ import {
   vpnPageUrl,
 } from '../../app/proxygrid/free_activation';
 import {locationChoices} from '../../app/proxygrid/location_list';
-import {isAppleStoreBuild, storeSafeUrl} from '../../app/store_rules';
+import {isStoreBuild, storeSafeUrl} from '../../app/store_rules';
 import './browser_routing_panel';
 import {ServerConnectionState} from '../servers_view/server_connection_indicator';
 import type {ServerListItem} from '../servers_view/server_list_item';
@@ -749,7 +749,7 @@ export class HomeView extends LitElement {
               'proxygridvpn-over-quota',
               'Your data allowance for this period is used up.'
             )}
-            ${isAppleStoreBuild()
+            ${isStoreBuild()
               ? nothing
               : html`<a href=${BRAND.pricingUrl} target="_blank" rel="noopener"
                   >${this.t('proxygridvpn-upgrade', 'Upgrade')}</a
@@ -883,7 +883,7 @@ export class HomeView extends LitElement {
                 renews.toLocaleDateString()
               )}
         </span>
-        ${isAppleStoreBuild()
+        ${isStoreBuild()
           ? nothing
           : html`<span class="links">
               <a href=${BRAND.dashboardUrl} target="_blank" rel="noopener"

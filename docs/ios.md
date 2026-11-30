@@ -27,7 +27,8 @@ extension always get the same version and build number.
 
 ## App Store rules the app follows
 
-- **No purchase links** (guideline 3.1.1): on App Store builds the app hides the Upgrade, Billing
+- **No purchase links** (guideline 3.1.1): on App Store builds (and Google Play builds, see
+  [android.md](android.md)) the app hides the Upgrade, Billing
   and Manage plan links, and any server link to pricing goes to the website's VPN page instead.
   Plans bought on proxygrid.net still work in the app (3.1.3(b), multiplatform services).
 - **Browser Routing** is desktop-only; the iOS app says so on the ProxyGrid tab.
