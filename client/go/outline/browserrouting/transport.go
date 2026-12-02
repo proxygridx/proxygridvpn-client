@@ -77,8 +77,9 @@ func NewUpstreamDialer(ctx context.Context, accessKey string, base transport.Str
 		}
 		upstreamBase = &lockedDialer{base: base, want: want}
 	}
-	// UDP is never carried by a gateway: the packet side gets a dialer that always fails.
-	parser := configregistry.NewDefaultTransportProvider(upstreamBase, noPacketDialer{})
+	// UDP is never carried by a gateway: the packet side gets a dialer and a listener that always
+	// fail, so no config can send UDP directly from this process.
+	parser := configregistry.NewDefaultTransportProvider(upstreamBase, noPacketDialer{}, noPacketListener{})
 	pair, err := parser.Parse(ctx, transportConfig)
 	if err != nil {
 		return nil, fmt.Errorf("invalid access key: %w", err)
@@ -181,6 +182,12 @@ func keyServerHost(cfg any) string {
 type noPacketDialer struct{}
 
 func (noPacketDialer) DialPacket(context.Context, string) (net.Conn, error) {
+	return nil, errors.New("UDP is not carried by Browser Routing")
+}
+
+type noPacketListener struct{}
+
+func (noPacketListener) ListenPacket(context.Context) (net.PacketConn, error) {
 	return nil, errors.New("UDP is not carried by Browser Routing")
 }
 
